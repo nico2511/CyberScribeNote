@@ -443,35 +443,12 @@ fn txt_body_to_markdown(stem: &str, body: &str) -> String {
     )
 }
 
-/// Parcourt le vault : chaque .txt/.text → note .md, puis suppression du .txt source.
-/// Si un .md jumeau existe déjà, le .txt orphelin est tout de même retiré.
+/// Parcourt le vault : chaque .txt/.text sans .md jumeau → note .md (copie, sans supprimer le .txt).
+/// Si un .md jumeau existe déjà, il n'est pas écrasé et le .txt est conservé.
 #[tauri::command]
 pub fn sync_txt_notes() -> Result<Vec<String>, String> {
     let root = ensure_vault()?;
-    let mut txts = Vec::new();
-    collect_txt_files(&root, &mut txts);
-    let mut created = Vec::new();
-
-    for txt in txts {
-        let Some(stem) = txt.file_stem().map(|s| s.to_string_lossy().to_string()) else {
-            continue;
-        };
-        let md = txt.with_extension("md");
-        if !md.exists() {
-            let body = fs::read_to_string(&txt).map_err(|e| e.to_string())?;
-            let content = txt_body_to_markdown(&stem, &body);
-            atomic_write(&md, content.as_bytes())?;
-            let relative = md
-                .strip_prefix(&root)
-                .map_err(|e| e.to_string())?
-                .to_string_lossy()
-                .replace('\\', "/");
-            created.push(relative);
-        }
-        // Toujours supprimer le .txt après conversion (ou s'il restait un orphelin).
-        let _ = fs::remove_file(&txt);
-    }
-    Ok(created)
+    sync_txt_notes_in_dir(&root)
 }
 
 #[tauri::command]
@@ -947,8 +924,50 @@ pub fn search_vault(query: String) -> Result<Vec<SearchResult>, String> {
     Ok(results)
 }
 
+/// Logique de conversion TXT → MD testable sans vault système (répertoire passé en argument).
+pub(crate) fn sync_txt_notes_in_dir(root: &Path) -> Result<Vec<String>, String> {
+    let mut txts = Vec::new();
+    collect_txt_files(root, &mut txts);
+    let mut created = Vec::new();
+
+    for txt in txts {
+        let Some(stem) = txt.file_stem().map(|s| s.to_string_lossy().to_string()) else {
+            continue;
+        };
+        let md = txt.with_extension("md");
+        if !md.exists() {
+            let body = fs::read_to_string(&txt).map_err(|e| e.to_string())?;
+            let content = txt_body_to_markdown(&stem, &body);
+            atomic_write(&md, content.as_bytes())?;
+            let relative = md
+                .strip_prefix(root)
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .replace('\\', "/");
+            created.push(relative);
+        }
+        // Toujours supprimer le .txt après conversion (ou s'il restait un orphelin).
+        let _ = fs::remove_file(&txt);
+    }
+    Ok(created)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn temp_vault_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cyberscribe_txt_sync_{}_{}",
+            label,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp vault");
+        dir
+    }
+
     #[test]
     fn rejects_non_md_for_read_write() {
         assert!(super::require_md_extension("note.txt").is_err());
@@ -962,4 +981,51 @@ mod tests {
         assert!(super::validate_image_magic(&[0x00, 0x01], "png").is_err());
     }
 
+    #[test]
+    fn txt_sync_creates_md_and_keeps_txt() {
+        let root = temp_vault_dir("creates_md");
+        let txt = root.join("note_demo.txt");
+        fs::write(&txt, "corps de test").unwrap();
+
+        let created = super::sync_txt_notes_in_dir(&root).expect("sync");
+        assert_eq!(created, vec!["note_demo.md"]);
+
+        assert!(root.join("note_demo.md").is_file());
+        assert!(
+            txt.is_file(),
+            "le fichier .txt source doit être conservé après conversion"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn txt_sync_does_not_overwrite_existing_md() {
+        let root = temp_vault_dir("no_overwrite");
+        let txt = root.join("existant.txt");
+        let md = root.join("existant.md");
+        fs::write(&txt, "nouveau contenu txt").unwrap();
+        fs::write(&md, "---\ntitle: Existant\n---\n\n# Contenu original\n").unwrap();
+
+        let created = super::sync_txt_notes_in_dir(&root).expect("sync");
+        assert!(created.is_empty(), "aucun .md ne doit être recréé");
+
+        let content = fs::read_to_string(&md).unwrap();
+        assert!(
+            content.contains("Contenu original"),
+            "le .md existant ne doit pas être écrasé"
+        );
+        assert!(txt.is_file(), "le .txt doit être conservé");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn txt_sync_default_config_is_disabled() {
+        let cfg = crate::commands::config::AppConfig::default();
+        assert!(
+            !cfg.txt_sync_enabled,
+            "txt_sync_enabled doit être désactivé par défaut (opt-in)"
+        );
+    }
 }
