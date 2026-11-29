@@ -169,12 +169,16 @@ fn normalize_image_ext(source: &Path, fallback: &str) -> Result<String, String> 
     Ok(ext)
 }
 
-fn unique_image_name(ext: &str) -> String {
-    format!(
-        "img_{}.{}",
-        chrono::Local::now().format("%Y%m%d_%H%M%S"),
-        ext
-    )
+fn unique_image_name_in_dir(dest_dir: &Path, ext: &str) -> String {
+    let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S_%3f");
+    let stem = format!("img_{stamp}");
+    let mut file_name = format!("{stem}.{ext}");
+    let mut n = 2u32;
+    while dest_dir.join(&file_name).exists() {
+        file_name = format!("{stem}-{n}.{ext}");
+        n += 1;
+    }
+    file_name
 }
 
 fn media_destination(
@@ -218,7 +222,7 @@ fn store_imported_bytes(
     use_global_media: bool,
 ) -> Result<String, String> {
     let (dest_dir, rel_prefix) = media_destination(root, note_path, use_global_media)?;
-    let filename = unique_image_name(ext);
+    let filename = unique_image_name_in_dir(&dest_dir, ext);
     let dest = dest_dir.join(&filename);
     atomic_write(&dest, bytes)?;
 
@@ -1025,5 +1029,73 @@ mod tests {
             !cfg.txt_sync_enabled,
             "txt_sync_enabled doit être désactivé par défaut (opt-in)"
         );
+    }
+
+    /// Reproduit la collision : deux écritures avec le même nom d'image laissent un seul fichier.
+    #[test]
+    fn same_image_basename_overwrites_previous_file() {
+        let dir = std::env::temp_dir().join(format!("csn_img_collision_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir temp");
+
+        let colliding_name = format!(
+            "img_{}.png",
+            chrono::Local::now().format("%Y%m%d_%H%M%S")
+        );
+        let path = dir.join(&colliding_name);
+        crate::fs_util::atomic_write(&path, b"first-bytes").expect("write first");
+        crate::fs_util::atomic_write(&path, b"second-bytes").expect("write second");
+
+        let only = fs::read_dir(&dir)
+            .expect("read_dir")
+            .flatten()
+            .count();
+        assert_eq!(only, 1, "une seule entrée après collision de nom");
+        assert_eq!(
+            fs::read(&path).expect("read"),
+            b"second-bytes",
+            "la seconde importation écrase la première"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unique_image_filenames_include_subsecond_precision() {
+        let dir = std::env::temp_dir().join(format!("csn_img_stamp_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir temp");
+
+        let name = super::unique_image_name_in_dir(&dir, "jpg");
+        let stamp = name
+            .strip_prefix("img_")
+            .and_then(|s| s.strip_suffix(".jpg"))
+            .expect("format img_STAMP.ext");
+        assert!(
+            stamp.len() > 15,
+            "horodatage avec millisecondes ou suffixe anti-collision"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unique_image_name_in_dir_preserves_two_imports_in_same_second() {
+        let dir = std::env::temp_dir().join(format!("csn_img_unique_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir temp");
+
+        let name_a = super::unique_image_name_in_dir(&dir, "png");
+        crate::fs_util::atomic_write(&dir.join(&name_a), b"img-a").expect("write a");
+        let name_b = super::unique_image_name_in_dir(&dir, "png");
+        crate::fs_util::atomic_write(&dir.join(&name_b), b"img-b").expect("write b");
+
+        assert_ne!(name_a, name_b, "deux noms distincts");
+        assert!(dir.join(&name_a).exists());
+        assert!(dir.join(&name_b).exists());
+        assert_eq!(fs::read(dir.join(&name_a)).expect("read a"), b"img-a");
+        assert_eq!(fs::read(dir.join(&name_b)).expect("read b"), b"img-b");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
   import type { UnlistenFn } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { registerVoiceListeners, type VoiceCrashState } from "$lib/app/voiceListeners";
   import { resolveFirstRunUi } from "$lib/app/appBootstrap";
   import { runAppStartup } from "$lib/app/appStartup";
@@ -76,6 +77,7 @@
     noteSession,
     loadNote as loadNoteFromStore,
     persistNote,
+    flushPendingNoteSave,
     scheduleNoteAutoSave,
     noteContentChange,
     resetNoteSession,
@@ -624,7 +626,27 @@
     saveTheme(theme);
   }
 
+  async function handleForceSave() {
+    if (!noteSession.selectedPath) return;
+    try {
+      await flushPendingNoteSave();
+      notify({
+        kind: "success",
+        title: "Note sauvegardée",
+        key: "note-save-ok",
+        durationMs: 2500,
+      });
+    } catch {
+      // persistNote notifie déjà l'échec
+    }
+  }
+
   function onGlobalKeydown(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      void handleForceSave();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "t") {
       e.preventDefault();
       if (searchSession.open) closeSearchPanel();
@@ -663,6 +685,18 @@
     setupOpen = firstRun.setupOpen;
     splashOpen = firstRun.splashOpen;
     startupReady = true;
+
+    const appWindow = getCurrentWindow();
+    unlisteners.push(
+      await appWindow.onCloseRequested(async (event) => {
+        if (!noteSession.dirty || !noteSession.selectedPath) return;
+        event.preventDefault();
+        const flush = flushPendingNoteSave().catch(() => undefined);
+        const timeout = new Promise<void>((resolve) => setTimeout(resolve, 2500));
+        await Promise.race([flush, timeout]);
+        await appWindow.close();
+      }),
+    );
   });
 
   $effect(() => {
@@ -767,6 +801,7 @@
         vaultPath={vaultStore.vaultPath}
         dirty={noteSession.dirty}
         saving={noteSession.saving}
+        saveFailed={noteSession.saveFailed}
         ollamaAvailable={ollamaSession.status.available}
         aiLoading={aiQueue.aiLoading}
         companionOpen={aiQueue.companionOpen}
