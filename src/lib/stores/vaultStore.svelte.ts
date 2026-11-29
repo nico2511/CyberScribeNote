@@ -6,14 +6,14 @@ import type { VaultEntry } from "$lib/types";
 export const vaultStore = $state({
   entries: [] as VaultEntry[],
   vaultPath: "",
-  txtSyncEnabled: true,
+  txtSyncEnabled: false,
 });
 
 export async function refreshVault(): Promise<void> {
   vaultStore.vaultPath = await invoke<string>("init_vault");
   try {
     const cfg = await invoke<{ txtSyncEnabled?: boolean }>("get_app_config");
-    vaultStore.txtSyncEnabled = cfg.txtSyncEnabled !== false;
+    vaultStore.txtSyncEnabled = cfg.txtSyncEnabled === true;
     if (vaultStore.txtSyncEnabled) {
       const created = await invoke<string[]>("sync_txt_notes");
       if (created.length) {
@@ -22,8 +22,8 @@ export async function refreshVault(): Promise<void> {
           title: "TXT → Markdown",
           message:
             created.length === 1
-              ? `Converti en .md (source .txt supprimée) : ${created[0]}`
-              : `${created.length} fichiers .txt convertis en .md (sources .txt supprimées)`,
+              ? `Note .md créée (fichier .txt conservé) : ${created[0]}`
+              : `${created.length} notes .md créées (fichiers .txt conservés)`,
           key: "txt-sync",
         });
       }
