@@ -41,8 +41,11 @@ Sur la [page Releases](https://github.com/nico2511/CyberScribeNote/releases) :
 | Asset | Contenu |
 |-------|---------|
 | **`CyberScribeNote-win.zip`** (recommandé) | `cyberscribe-note.exe` + `voice_worker.exe` + `tools/` (MarkItDown) — dézipper, lancer l’app |
+| **`SHA256SUMS.txt`** | Empreinte SHA-256 du zip publié avec chaque release (vérifier le téléchargement) |
 | `cyberscribe-note.exe` seul | App seule → dictée via **Python** si pas de sidecar à côté |
 | `voice_worker.exe` | Sidecar vocal (~190 Mo) à placer **dans le même dossier** que l’app |
+
+Pas d’installeur NSIS (`.exe` / `.msi`) : le workflow release ne publie que le zip et `SHA256SUMS.txt`.
 
 - Les **modèles Whisper** se téléchargent au premier usage dans `Documents/CyberScribeNote/models/`.
 - **Import PDF/Office** : Python 3.10+ + **Réglages → Import documents → Installer MarkItDown** (le dossier `tools/` doit rester à côté de l’exe).
@@ -81,7 +84,7 @@ bc1pt20cczcmvukrny4pru3x2nc522tk2sectlu22d42q2ltyau7t66suh6kqx
 ### Dépendances vocales
 
 **Option A — Sidecar (recommandé pour les utilisateurs)**  
-Télécharger le zip de release, ou builder :
+Télécharger le zip de release, ou builder (voir aussi **Build** ci-dessous) :
 
 ```powershell
 .\voice\build_sidecar.ps1
@@ -123,12 +126,22 @@ cd src-tauri && cargo test
 
 ## Build
 
+Windows (scripts npm) :
+
 ```bash
-npm run tauri build
+# Exécutable Tauri seul (partie app du pipeline release CI)
+npm run release:win
+
+# App + sidecar vocal (build_sidecar.ps1 après tauri build)
+npm run release:win:voice
 ```
 
-Sortie : `src-tauri/target/release/cyberscribe-note.exe`  
-*(bundle / installateur NSIS volontairement désactivé — `bundle.active: false`.)*
+Équivalent manuel : `npm run tauri build` puis, pour le sidecar, `.\voice\build_sidecar.ps1`.
+
+Sortie app : `src-tauri/target/release/cyberscribe-note.exe`  
+Le zip `CyberScribeNote-win.zip` et `SHA256SUMS.txt` sont produits par le workflow release (tag `v*`), pas par ces scripts npm seuls.
+
+*(Bundle / installateur NSIS volontairement désactivé — `bundle.active: false`.)*
 
 ## Troubleshooting
 
