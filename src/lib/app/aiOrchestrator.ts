@@ -39,7 +39,13 @@ import { buildOutlineSection } from "$lib/markdown/structure";
 import { noteBody } from "$lib/note/frontmatter";
 import { locateSelectionInContent } from "$lib/note/caret";
 import { flattenNotes, noteStem } from "$lib/vault/wikilinks";
-import { aiQueue, pushSuggestion, stillCurrentAiRequest } from "$lib/stores/aiQueue.svelte";
+import {
+  aiQueue,
+  beginAiRequest,
+  endAiRequest,
+  pushSuggestion,
+  stillCurrentAiRequest,
+} from "$lib/stores/aiQueue.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 import { notify } from "$lib/stores/notifications";
 import type { AiAction, VaultEntry } from "$lib/types";
@@ -106,7 +112,7 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
     }
   }
 
-  aiQueue.aiLoading = true;
+  beginAiRequest();
   aiQueue.companionOpen = true;
   const lang = translateTo ?? "en";
   const labels: Record<AiAction, string> = {
@@ -257,7 +263,7 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
     }
     deps.setStatus(`Erreur IA : ${e}`);
   } finally {
-    aiQueue.aiLoading = false;
+    endAiRequest();
   }
 }
 
@@ -322,7 +328,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
     }
   }
 
-  aiQueue.aiLoading = true;
+  beginAiRequest();
   deps.setStatus(`${skill.label} — en cours…`);
   try {
     let promptContent = targetText;
@@ -382,7 +388,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
     });
     if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
 
-    let cleaned = sanitizeAiOutput(result, "custom");
+    let cleaned = sanitizeAiOutput(result, "custom", { backendSanitized: true });
     if (skill.id === "title") {
       const title = parseTitleProposal(cleaned);
       const noteForTitle = noteBody(deps.content) || targetText;
@@ -607,7 +613,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
       deps.setStatus(`Erreur IA : ${e}`);
     }
   } finally {
-    aiQueue.aiLoading = false;
+    endAiRequest();
   }
 }
 
@@ -639,8 +645,8 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
     /\b(lien|liens|urls?|http)\b/i.test(trimmedInstruction) &&
     instructionIsDerivedOutput(trimmedInstruction);
 
-  // Verrouiller tout de suite (avant ensureOllama) pour que le bouton / Ctrl+Entrée restent bloqués.
-  aiQueue.aiLoading = true;
+  const requestId = crypto.randomUUID();
+  beginAiRequest({ requestId });
   aiQueue.companionOpen = true;
 
   try {
@@ -674,7 +680,6 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
     deps.setStatus(`Prompt custom (${scope}) — en cours…`);
 
     const wantsRag = instructionWantsVaultContext(trimmedInstruction);
-    const requestId = crypto.randomUUID();
     beginOllamaStream(requestId);
     const packed = packContentForAi(targetText);
     if (packed.truncated) {
@@ -732,7 +737,7 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
     }
   } finally {
     clearOllamaStream();
-    aiQueue.aiLoading = false;
+    endAiRequest(requestId);
   }
 }
 

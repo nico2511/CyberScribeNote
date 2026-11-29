@@ -105,8 +105,34 @@ pub fn sanitize_ai_response_safe(raw: &str, action: &str, original: &str) -> Str
         .unwrap_or(original)
 }
 
+fn strip_model_thinking_blocks(text: &str) -> String {
+    const OPEN: &str = "<think>";
+    const CLOSE: &str = "</think>";
+    let mut result = text.to_string();
+    loop {
+        let lower = result.to_lowercase();
+        let Some(start) = lower.find(OPEN) else {
+            break;
+        };
+        let rest = &lower[start..];
+        if let Some(rel_end) = rest.find(CLOSE) {
+            let end = start + rel_end + CLOSE.len();
+            result.replace_range(start..end, "");
+        } else {
+            result.replace_range(start.., "");
+            break;
+        }
+    }
+    let trimmed = result.trim_start();
+    if trimmed.len() >= CLOSE.len() && trimmed[..CLOSE.len()].eq_ignore_ascii_case(CLOSE) {
+        result = trimmed[CLOSE.len()..].trim_start().to_string();
+    }
+    result
+}
+
 pub fn sanitize_ai_response(raw: &str, action: &str, original: &str) -> String {
-    let mut text = unwrap_outer_markdown_fence(raw);
+    let mut text = strip_model_thinking_blocks(raw);
+    text = unwrap_outer_markdown_fence(&text);
 
     for marker in [
         "voici le texte corrigé",
@@ -384,6 +410,15 @@ mod tests {
         let original = "istanbul est une ville";
         let out = sanitize_ai_response(raw, "correct", original);
         assert!(out.contains("stanbul"));
+    }
+
+    #[test]
+    fn strip_redacted_thinking_blocks() {
+        let raw = "Intro <think>secret</think> suite";
+        let out = sanitize_ai_response(raw, "custom", "Intro suite");
+        assert!(!out.contains("redacted_thinking"));
+        assert!(out.contains("Intro"));
+        assert!(out.contains("suite"));
     }
 
     #[test]

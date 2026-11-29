@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   aiQueue,
+  beginAiRequest,
   clearSuggestionsForNote,
   dismissSuggestion,
   editorHighlightFromSuggestions,
+  endAiRequest,
   isAiQuiet,
   pushSuggestion,
   resetAiQueue,
@@ -69,6 +71,20 @@ describe("aiQueue", () => {
       selection: { start: 2, end: 5, text: "foo" },
     });
     expect(editorHighlightFromSuggestions()).toEqual({ start: 2, end: 5 });
+  });
+
+  it("beginAiRequest and endAiRequest track loading depth", () => {
+    expect(aiQueue.aiLoading).toBe(false);
+    beginAiRequest({ requestId: "req-a" });
+    expect(aiQueue.aiLoading).toBe(true);
+    expect(aiQueue.activeRequestId).toBe("req-a");
+    beginAiRequest();
+    expect(aiQueue.aiLoading).toBe(true);
+    endAiRequest();
+    expect(aiQueue.aiLoading).toBe(true);
+    endAiRequest("req-a");
+    expect(aiQueue.aiLoading).toBe(false);
+    expect(aiQueue.activeRequestId).toBeNull();
   });
 
   it("clearSuggestionsForNote filters by path", () => {

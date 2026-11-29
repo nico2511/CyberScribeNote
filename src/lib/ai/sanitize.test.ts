@@ -26,4 +26,11 @@ describe("sanitizeAiOutput", () => {
     const out = sanitizeAiOutput(raw, "custom");
     expect(out.length).toBeLessThan(raw.length);
   });
+
+  it("backendSanitized évite de re-tronquer une sortie déjà nettoyée", () => {
+    const block = "ligne utile avec url https://x.test/path-long-enough\n";
+    const raw = `${block.repeat(8)}`;
+    const out = sanitizeAiOutput(raw, "custom", { backendSanitized: true });
+    expect(out).toBe(raw.trim());
+  });
 });

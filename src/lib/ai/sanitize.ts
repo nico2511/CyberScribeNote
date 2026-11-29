@@ -52,11 +52,47 @@ export function truncateRepetitiveOutput(text: string): string {
   return t;
 }
 
+export type SanitizeAiOptions = {
+  /** Sortie déjà passée par `ollama_sanitize` côté Tauri */
+  backendSanitized?: boolean;
+};
+
+function quotedBodyIfDominant(text: string): string {
+  const quoted = text.match(/["«]([^"»]{12,})["»]/);
+  if (quoted && quoted[1].trim().length > text.length * 0.4) {
+    return quoted[1].trim();
+  }
+  return text;
+}
+
+function trimTransformAction(text: string, action?: string): string {
+  if (
+    action === "correct" ||
+    action === "reformulate" ||
+    action === "translate" ||
+    action === "summarize"
+  ) {
+    return quotedBodyIfDominant(text).replace(/^(voici[^:\n]*:\s*)/i, "").trim();
+  }
+  return text;
+}
+
 /** Nettoie une réponse Ollama pour ne garder que le texte utile. */
-export function sanitizeAiOutput(raw: string, action?: string): string {
+export function sanitizeAiOutput(
+  raw: string,
+  action?: string,
+  options?: SanitizeAiOptions,
+): string {
+  if (options?.backendSanitized) {
+    let text = raw.trim();
+    if (action !== "custom") {
+      text = text.replace(/^["'«»]+|["'«»]+$/g, "").trim();
+    }
+    return trimTransformAction(text, action);
+  }
+
   let text = unwrapOuterMarkdownFence(raw);
 
-  // Méta du type « Voici un résumé en français de 3 à 5 phrases… »
   text = text.replace(
     /^(voici\s+(un\s+|le\s+)?(résumé|texte|traduction|proposition)[^\n]*\n+)/i,
     "",
@@ -86,7 +122,6 @@ export function sanitizeAiOutput(raw: string, action?: string): string {
         text = afterColon;
         break;
       }
-      // Pas de « : » — coupe la première phrase méta
       const rest = text.slice(idx).replace(/^[^\n.!?]+[.!?]?\s*/i, "").trim();
       if (rest.length > 8) {
         text = rest;
@@ -99,17 +134,7 @@ export function sanitizeAiOutput(raw: string, action?: string): string {
     text = text.replace(/^["'«»]+|["'«»]+$/g, "").trim();
   }
 
-  if (action === "correct" || action === "reformulate" || action === "translate" || action === "summarize") {
-    const quoted = text.match(/["«]([^"»]{12,})["»]/);
-    if (quoted && quoted[1].trim().length > text.length * 0.4) {
-      text = quoted[1].trim();
-    }
-  }
-
-  if (action === "correct" || action === "reformulate" || action === "translate" || action === "summarize") {
-    text = text.replace(/^(voici[^:\n]*:\s*)/i, "").trim();
-  }
-
+  text = trimTransformAction(text, action);
   text = truncateRepetitiveOutput(text.trim());
   return text.trim();
 }

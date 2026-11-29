@@ -13,6 +13,30 @@ export const aiQueue = $state({
 });
 
 let aiQuietUntil = 0;
+let aiBusyDepth = 0;
+
+/** Démarre une requête IA (compteur + indicateur compatible avec l'UI existante). */
+export function beginAiRequest(options?: { requestId?: string | null }): void {
+  aiBusyDepth += 1;
+  aiQueue.aiLoading = true;
+  if (options?.requestId) {
+    aiQueue.activeRequestId = options.requestId;
+    aiQueue.streamPreview = "";
+    aiQueue.streamCancelled = false;
+    aiQueue.streamPreviewDone = false;
+  }
+}
+
+/** Termine une requête IA ; ne remet activeRequestId à null que si l'id correspond. */
+export function endAiRequest(requestId?: string | null): void {
+  if (requestId && aiQueue.activeRequestId === requestId) {
+    aiQueue.activeRequestId = null;
+  }
+  aiBusyDepth = Math.max(0, aiBusyDepth - 1);
+  if (aiBusyDepth === 0) {
+    aiQueue.aiLoading = false;
+  }
+}
 
 export function silenceAiHelpers(ms = 90000): void {
   aiQuietUntil = Date.now() + ms;
@@ -68,4 +92,5 @@ export function resetAiQueue(): void {
   aiQueue.streamCancelled = false;
   aiQueue.streamPreviewDone = false;
   aiQuietUntil = 0;
+  aiBusyDepth = 0;
 }
