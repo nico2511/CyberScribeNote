@@ -2,7 +2,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use crate::fs_util::atomic_write;
 use crate::vault_history::{
     list_note_history_entries, migrate_folder_histories, migrate_note_history,
-    push_note_snapshot, read_note_version_content, remove_history_tree,
+    push_note_snapshot, read_note_version_content,
 };
 pub use crate::vault_history::NoteHistoryEntry;
 use serde::{Deserialize, Serialize};
@@ -591,6 +591,48 @@ pub fn create_folder(parent_path: String, name: String) -> Result<String, String
         .replace('\\', "/"))
 }
 
+pub(crate) type TrashDeleter = fn(&Path) -> Result<(), String>;
+
+pub(crate) fn default_trash_deleter(path: &Path) -> Result<(), String> {
+    trash::delete(path).map_err(|e| format!("Envoi à la corbeille impossible : {e}"))
+}
+
+/// Supprime une note `.md` : jumeaux txt retirés, note vers la corbeille, historique conservé.
+pub(crate) fn delete_vault_md_note(
+    _root: &Path,
+    note_path: &Path,
+    _relative_path: &str,
+    trash_deleter: TrashDeleter,
+) -> Result<(), String> {
+    for ext in ["txt", "text"] {
+        let sibling = note_path.with_extension(ext);
+        if sibling.is_file() {
+            let _ = fs::remove_file(&sibling);
+        }
+    }
+    trash_deleter(note_path)
+}
+
+/// Renomme une note `.md` et migre son historique si le renommage réussit.
+pub(crate) fn rename_vault_md_note(
+    root: &Path,
+    source: &Path,
+    dest: &Path,
+    old_relative: &str,
+    new_relative: &str,
+) -> Result<(), String> {
+    fs::rename(source, dest).map_err(|e| format!("Renommage impossible : {e}"))?;
+    migrate_note_history(root, old_relative, new_relative)?;
+    for ext in ["txt", "text"] {
+        let sibling = source.with_extension(ext);
+        if sibling.is_file() {
+            let new_sibling = dest.with_extension(ext);
+            let _ = fs::rename(&sibling, &new_sibling);
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn delete_item(relative_path: String) -> Result<(), String> {
     let path = resolve_path(&relative_path)?;
@@ -605,23 +647,14 @@ pub fn delete_item(relative_path: String) -> Result<(), String> {
         return fs::remove_dir(&path).map_err(|e| e.to_string());
     }
 
-    // Si on supprime un .md issu du sync TXT, retirer aussi le jumeau .txt/.text
-    // sinon la prochaine sync recrée immédiatement le .md.
     let is_md = path
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.eq_ignore_ascii_case("md"))
         .unwrap_or(false);
     if is_md {
-        for ext in ["txt", "text"] {
-            let sibling = path.with_extension(ext);
-            if sibling.is_file() {
-                let _ = fs::remove_file(&sibling);
-            }
-        }
-        if let Ok(root) = ensure_vault() {
-            remove_history_tree(&root, &relative_path);
-        }
+        let root = ensure_vault()?;
+        return delete_vault_md_note(&root, &path, &relative_path, default_trash_deleter);
     }
 
     fs::remove_file(&path).map_err(|e| e.to_string())
@@ -749,17 +782,7 @@ pub fn rename_note(relative_path: String, new_name: String) -> Result<String, St
         .to_string_lossy()
         .replace('\\', "/");
 
-    migrate_note_history(&root, &relative_path, &new_relative)?;
-
-    fs::rename(&source, &dest).map_err(|e| format!("Renommage impossible : {e}"))?;
-
-    for ext in ["txt", "text"] {
-        let sibling = source.with_extension(ext);
-        if sibling.is_file() {
-            let new_sibling = dest.with_extension(ext);
-            let _ = fs::rename(&sibling, &new_sibling);
-        }
-    }
+    rename_vault_md_note(&root, &source, &dest, &relative_path, &new_relative)?;
 
     Ok(new_relative)
 }
@@ -1097,5 +1120,103 @@ mod tests {
         assert_eq!(fs::read(dir.join(&name_b)).expect("read b"), b"img-b");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod vault_note_lifecycle_tests {
+    use super::{delete_vault_md_note, rename_vault_md_note};
+    use crate::vault_history::{history_key, push_note_snapshot, resolve_history_dir};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn mock_trash_delete(path: &Path) -> Result<(), String> {
+        fs::remove_file(path).map_err(|e| e.to_string())
+    }
+
+    fn temp_vault_dir() -> PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("csn-vault-lifecycle-{stamp}"));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn cleanup(root: &Path) {
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn default_trash_deleter_removes_note_file() {
+        let root = temp_vault_dir();
+        let note = root.join("corbeille.md");
+        fs::write(&note, "# probe\n").unwrap();
+        super::default_trash_deleter(&note).expect("trash::delete sur cette VM");
+        assert!(!note.exists());
+        cleanup(&root);
+    }
+
+    #[test]
+    fn delete_vault_md_note_preserves_history() {
+        let root = temp_vault_dir();
+        let rel = "note.md";
+        let note = root.join(rel);
+        fs::write(&note, "# Titre\n").unwrap();
+        push_note_snapshot(&root, rel, "v1", 10).unwrap();
+        assert!(resolve_history_dir(&root, rel).is_dir());
+
+        delete_vault_md_note(&root, &note, rel, mock_trash_delete).unwrap();
+
+        assert!(!note.exists());
+        assert!(
+            resolve_history_dir(&root, rel).is_dir(),
+            "l'historique doit rester après suppression de la note"
+        );
+        cleanup(&root);
+    }
+
+    #[test]
+    fn rename_vault_md_note_keeps_history_when_rename_fails() {
+        let root = temp_vault_dir();
+        let old_rel = "a.md";
+        let new_rel = "dossier_inexistant/b.md";
+        let source = root.join(old_rel);
+        let dest = root.join(new_rel);
+        fs::write(&source, "# A\n").unwrap();
+        push_note_snapshot(&root, old_rel, "snap", 10).unwrap();
+        let old_key = history_key(old_rel);
+
+        let err = rename_vault_md_note(&root, &source, &dest, old_rel, new_rel);
+        assert!(err.is_err());
+        assert!(source.exists());
+        assert!(
+            root.join(".history").join(old_key).is_dir(),
+            "l'historique doit rester à l'ancien emplacement si le renommage échoue"
+        );
+        cleanup(&root);
+    }
+
+    #[test]
+    fn rename_vault_md_note_migrates_history_on_success() {
+        let root = temp_vault_dir();
+        let old_rel = "old.md";
+        let new_rel = "new.md";
+        let source = root.join(old_rel);
+        let dest = root.join(new_rel);
+        fs::write(&source, "# Old\n").unwrap();
+        push_note_snapshot(&root, old_rel, "snap", 10).unwrap();
+        let old_key = history_key(old_rel);
+        let new_key = history_key(new_rel);
+
+        rename_vault_md_note(&root, &source, &dest, old_rel, new_rel).unwrap();
+
+        assert!(!source.exists());
+        assert!(dest.exists());
+        assert!(!root.join(".history").join(old_key).exists());
+        assert!(root.join(".history").join(new_key).is_dir());
+        cleanup(&root);
     }
 }
