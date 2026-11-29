@@ -36,7 +36,6 @@
     "@tiptap/extension-underline": "^3.31.0",
     "@tiptap/pm": "^3.31.0",
     "@tiptap/starter-kit": "^3.31.0",
-    "gray-matter": "^4.0.3",
     "isomorphic-dompurify": "^3.19.0",
     "marked": "^15.0.6",
     "turndown": "^7.2.4",
