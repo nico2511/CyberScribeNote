@@ -402,7 +402,6 @@
         buddySession.dismissedId = null;
         buddySession.hasRelated = false;
         refreshBuddyTip();
-        if (autoTypoFixEnabled) queueMicrotask(() => void runBatchAutoTypoFix(autoTypoDeps()));
         void repairCurrentNoteWikilinks();
       },
     });
