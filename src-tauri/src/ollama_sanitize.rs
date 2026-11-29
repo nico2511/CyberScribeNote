@@ -96,20 +96,6 @@ fn suffix_from_byte_len(s: &str, suffix_byte_len: usize) -> &str {
     &s[start..]
 }
 
-fn truncate_to_byte_boundary(s: &str, end_byte: usize) -> &str {
-    let mut end = end_byte.min(s.len());
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
-}
-
-fn slice_ending_at_byte_len(s: &str, end_byte: usize, span_byte_len: usize) -> &str {
-    let end = floor_char_boundary(s, end_byte.min(s.len()));
-    let start = floor_char_boundary(s, end.saturating_sub(span_byte_len));
-    &s[start..end]
-}
-
 /// Variante protégée : une panique interne renvoie l'original sans faire planter la commande.
 pub fn sanitize_ai_response_safe(raw: &str, action: &str, original: &str) -> String {
     let raw = raw.to_owned();
@@ -131,7 +117,7 @@ pub fn sanitize_ai_response(raw: &str, action: &str, original: &str) -> String {
         "texte reformulé :",
     ] {
         if let Some(idx) = chars_case_insensitive_starts_with(&text, marker) {
-            let tail = text[idx + marker.len()..]
+            let tail = text[idx..]
                 .split_once(':')
                 .map(|(_, rest)| rest)
                 .unwrap_or("")
@@ -221,14 +207,12 @@ fn truncate_repetitive_output(text: &str) -> String {
         }
         let mut count = 0usize;
         let mut idx = t.len();
-        while idx >= size && slice_ending_at_byte_len(t, idx, size) == needle {
+        while idx >= needle.len() && t[..idx].ends_with(needle) {
             count += 1;
-            idx = floor_char_boundary(t, idx.saturating_sub(size));
+            idx -= needle.len();
         }
         if count >= 3 {
-            return truncate_to_byte_boundary(t, idx + size)
-                .trim_end()
-                .to_string();
+            return t[..idx + needle.len()].trim_end().to_string();
         }
         size -= 1;
     }
@@ -384,6 +368,14 @@ mod tests {
         let out = truncate_repetitive_output(&looped);
         assert!(out.len() < looped.len());
         assert!(out.starts_with("Préambule"));
+    }
+
+    #[test]
+    fn sanitize_marker_colon_keeps_tail_after_first_colon() {
+        let raw = "Texte corrigé : Bonjour l'été.";
+        let original = "Bonjour l ete.";
+        let out = sanitize_ai_response(raw, "correct", original);
+        assert_eq!(out, "Bonjour l'été.");
     }
 
     #[test]
