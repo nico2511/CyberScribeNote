@@ -1,30 +1,29 @@
 mod commands;
-mod fs_util;
 mod frontmatter;
+mod fs_util;
 mod net_util;
 mod note_disk;
-mod vault_path;
-mod vault_history;
 mod ollama_sanitize;
-mod voice_util;
+mod vault_history;
+mod vault_path;
 mod voice_cache;
 mod voice_hotkey;
+mod voice_util;
 
 use commands::{
-    create_folder, create_note, delete_item, export_note, get_app_config,
-    import_documents, import_image, import_image_bytes, import_text_files, init_vault,
-    default_vault_path, set_vault_path, list_vault, list_note_history, read_note_version,
-    restore_note_version, sync_txt_notes, move_vault_item, rename_note, ollama_delete_model,
-    ollama_detect, ollama_install, ollama_pull_model, ollama_recommended_models,
-    ollama_start_service, ollama_status, ollama_proactive_suggest, ollama_custom_prompt,
-    ollama_custom_prompt_stream, ollama_chat_stream, ollama_cancel_request, OllamaCancelState,
-    ollama_summarize_note, ollama_transform_note, rag_query, rag_reindex, rag_reindex_note,
-    rag_remove_note, rag_status, read_note, get_note_fingerprint, save_app_config, search_vault,
-    setup_voice, voice_check_deps,
+    check_app_update, create_folder, create_note, default_vault_path, delete_item, export_note,
+    fetch_page_meta, get_app_config, get_note_fingerprint, import_documents, import_image,
+    import_image_bytes, import_text_files, init_vault, list_note_history, list_vault,
+    markitdown_install_deps, markitdown_status, move_vault_item, ollama_cancel_request,
+    ollama_chat_stream, ollama_custom_prompt, ollama_custom_prompt_stream, ollama_delete_model,
+    ollama_detect, ollama_install, ollama_proactive_suggest, ollama_pull_model,
+    ollama_recommended_models, ollama_start_service, ollama_status, ollama_summarize_note,
+    ollama_transform_note, rag_query, rag_reindex, rag_reindex_note, rag_remove_note, rag_status,
+    read_note, read_note_version, rename_note, restore_note_version, save_app_config, search_vault,
+    set_vault_path, setup_voice, snooze_app_update, sync_txt_notes, voice_check_deps,
     voice_get_status, voice_install_deps, voice_list_whisper_cache, voice_models_dir,
-    voice_preload_whisper_model, voice_restart, voice_toggle, write_note, VoiceState,
-    fetch_page_meta, markitdown_install_deps, markitdown_status, check_app_update,
-    snooze_app_update,
+    voice_preload_whisper_model, voice_restart, voice_toggle, write_note, OllamaCancelState,
+    VoiceState,
 };
 
 use std::sync::{Arc, Mutex};

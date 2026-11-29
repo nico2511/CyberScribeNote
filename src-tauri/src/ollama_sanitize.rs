@@ -73,7 +73,11 @@ pub fn sanitize_ai_response(raw: &str, action: &str, original: &str) -> String {
         "texte reformulé :",
     ] {
         if let Some(idx) = lower.find(marker) {
-            let tail = text[idx..].split_once(':').map(|(_, rest)| rest).unwrap_or("").trim();
+            let tail = text[idx..]
+                .split_once(':')
+                .map(|(_, rest)| rest)
+                .unwrap_or("")
+                .trim();
             if tail.len() > 8 {
                 text = tail.to_string();
                 break;
@@ -196,9 +200,9 @@ pub fn is_faithful_enough(original: &str, proposed: &str) -> bool {
         }
         let prefix: String = nw.chars().take(2).collect();
         if prefix.len() >= 2
-            && p_lower.iter().any(|pw| {
-                pw.starts_with(&prefix) && (pw.len() as i32 - nw.len() as i32).abs() <= 3
-            })
+            && p_lower
+                .iter()
+                .any(|pw| pw.starts_with(&prefix) && (pw.len() as i32 - nw.len() as i32).abs() <= 3)
         {
             matched += 1;
         }

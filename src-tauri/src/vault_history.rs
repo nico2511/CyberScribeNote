@@ -155,7 +155,10 @@ pub fn parse_snapshot_id_datetime(id: &str) -> Option<DateTime<Local>> {
     }
     let time = &tail[..6];
     let parsed = NaiveDateTime::parse_from_str(&format!("{date}{time}"), "%Y%m%d%H%M%S").ok()?;
-    Some(DateTime::from_naive_utc_and_offset(parsed, *Local::now().offset()))
+    Some(DateTime::from_naive_utc_and_offset(
+        parsed,
+        *Local::now().offset(),
+    ))
 }
 
 fn latest_snapshot(dir: &Path) -> Result<Option<(PathBuf, String)>, String> {
@@ -244,7 +247,12 @@ pub fn push_note_snapshot(
     let latest_content = latest.as_ref().map(|(_, c)| c.as_str());
 
     if !force_snapshot
-        && should_skip_automatic_snapshot(latest_content, latest_id.as_deref(), content, Local::now())
+        && should_skip_automatic_snapshot(
+            latest_content,
+            latest_id.as_deref(),
+            content,
+            Local::now(),
+        )
     {
         return Ok(());
     }

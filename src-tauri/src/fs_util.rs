@@ -10,9 +10,7 @@ pub fn atomic_write(path: &Path, content: &[u8]) -> Result<(), String> {
 
     let tmp = path.with_extension(format!(
         "{}.tmp",
-        path.extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("tmp")
+        path.extension().and_then(|e| e.to_str()).unwrap_or("tmp")
     ));
 
     {

@@ -45,8 +45,16 @@ jobs:
           Copy-Item tools/requirements-markitdown.txt dist-release/tools/
           Compress-Archive -Path dist-release/* -DestinationPath CyberScribeNote-win.zip -Force
 
+      - name: Generate SHA256 checksums
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Path CyberScribeNote-win.zip -Algorithm SHA256).Hash.ToLower()
+          "${hash}  CyberScribeNote-win.zip" | Out-File -FilePath SHA256SUMS.txt -Encoding utf8NoBOM
+
       - name: Upload release asset
         uses: softprops/action-gh-release@v2
         with:
-          files: CyberScribeNote-win.zip
+          files: |
+            CyberScribeNote-win.zip
+            SHA256SUMS.txt
           generate_release_notes: true

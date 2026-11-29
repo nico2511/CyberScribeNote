@@ -131,7 +131,11 @@ impl VoiceState {
             if let Some(parent) = exe.parent() {
                 candidates.push(parent.join("voice_worker.exe"));
                 candidates.push(parent.join("voice").join("voice_worker.exe"));
-                candidates.push(parent.join("binaries").join("voice-worker-x86_64-pc-windows-msvc.exe"));
+                candidates.push(
+                    parent
+                        .join("binaries")
+                        .join("voice-worker-x86_64-pc-windows-msvc.exe"),
+                );
             }
         }
 
@@ -183,10 +187,7 @@ impl VoiceState {
             }
         }
 
-        Err(
-            "voice_worker.py introuvable. Vérifiez le dossier voice/ à la racine du projet."
-                .into(),
-        )
+        Err("voice_worker.py introuvable. Vérifiez le dossier voice/ à la racine du projet.".into())
     }
 
     pub fn check_deps(app: Option<&AppHandle>) -> VoiceDepsStatus {
@@ -220,10 +221,7 @@ impl VoiceState {
         };
 
         let mut cmd = hidden_command(&python);
-        let check = cmd
-            .arg("-c")
-            .arg("import pyaudio, faster_whisper")
-            .output();
+        let check = cmd.arg("-c").arg("import pyaudio, faster_whisper").output();
 
         match check {
             Ok(output) if output.status.success() => VoiceDepsStatus {
@@ -580,12 +578,11 @@ impl VoiceState {
         // On autorise l'enregistrement même si le modèle charge encore un peu :
         // la transcription attendra. Mais pas si le modèle a clairement échoué.
         if !self.status.model_loaded && self.status.error.is_some() {
-            return Err(
-                self.status
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "Modèle Whisper non prêt.".into()),
-            );
+            return Err(self
+                .status
+                .error
+                .clone()
+                .unwrap_or_else(|| "Modèle Whisper non prêt.".into()));
         }
         self.send_cmd(serde_json::json!({"cmd": "toggle"}))
     }
@@ -599,18 +596,26 @@ fn handle_worker_event(app: &AppHandle, json: serde_json::Value) {
             guard.note_worker_alive();
             match event_type {
                 "recording" => {
-                    guard.status.recording =
-                        json.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
+                    guard.status.recording = json
+                        .get("active")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
                 }
                 "transcribing" => {
-                    guard.status.transcribing =
-                        json.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
+                    guard.status.transcribing = json
+                        .get("active")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
                 }
                 "model" => {
-                    guard.status.model_loading =
-                        json.get("loading").and_then(|v| v.as_bool()).unwrap_or(false);
-                    guard.status.model_loaded =
-                        json.get("loaded").and_then(|v| v.as_bool()).unwrap_or(false);
+                    guard.status.model_loading = json
+                        .get("loading")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    guard.status.model_loaded = json
+                        .get("loaded")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
                 }
                 "deps" => {
                     guard.status.deps_ok =
@@ -624,9 +629,7 @@ fn handle_worker_event(app: &AppHandle, json: serde_json::Value) {
                         .and_then(|v| v.as_str())
                         .map(|s| s.to_string());
                     if let Some(ref m) = msg {
-                        if m.contains("Transcription encore en cours")
-                            || m.contains("Chargement")
-                        {
+                        if m.contains("Transcription encore en cours") || m.contains("Chargement") {
                             // info seulement — ne bloque pas les dictées suivantes
                             msg = None;
                         }
@@ -709,10 +712,7 @@ pub fn voice_toggle(
     app: AppHandle,
     state: tauri::State<'_, Arc<Mutex<VoiceState>>>,
 ) -> Result<(), String> {
-    state
-        .lock()
-        .map_err(|e| e.to_string())?
-        .toggle(&app)
+    state.lock().map_err(|e| e.to_string())?.toggle(&app)
 }
 
 #[tauri::command]
@@ -779,9 +779,7 @@ pub fn voice_restart(app: AppHandle, force: Option<bool>) -> Result<(), String> 
 
 fn restart_voice_internal(app: &AppHandle, force: bool) -> Result<(), String> {
     {
-        let mut guard = VOICE_RESTART_GUARD
-            .lock()
-            .map_err(|e| e.to_string())?;
+        let mut guard = VOICE_RESTART_GUARD.lock().map_err(|e| e.to_string())?;
         if !force {
             if let Some(last) = *guard {
                 if last.elapsed() < Duration::from_secs(8) {

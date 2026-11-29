@@ -146,7 +146,13 @@ fn parse_github_repo(url: &str) -> Option<(String, String)> {
     }
     // Ignore github.com/settings etc.
     const RESERVED: &[&str] = &[
-        "settings", "marketplace", "topics", "explore", "notifications", "login", "orgs",
+        "settings",
+        "marketplace",
+        "topics",
+        "explore",
+        "notifications",
+        "login",
+        "orgs",
     ];
     if RESERVED.contains(&owner.as_str()) {
         return None;
@@ -157,7 +163,10 @@ fn parse_github_repo(url: &str) -> Option<(String, String)> {
 async fn fetch_text(client: &reqwest::Client, url: &str) -> Option<String> {
     let response = client
         .get(url)
-        .header("Accept", "text/plain, text/markdown, text/html;q=0.8, */*;q=0.5")
+        .header(
+            "Accept",
+            "text/plain, text/markdown, text/html;q=0.8, */*;q=0.5",
+        )
         .send()
         .await
         .ok()?;
