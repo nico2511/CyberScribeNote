@@ -11,6 +11,11 @@ export interface SearchResult {
   snippet: string;
 }
 
+export interface NoteDiskFingerprint {
+  contentHash: string;
+  mtimeMs: number;
+}
+
 export interface OllamaStatus {
   available: boolean;
   models: string[];
@@ -150,6 +155,11 @@ export interface MarkitdownStatus {
   depsOk: boolean;
   scriptPath: string;
   error?: string;
+}
+
+export interface ImportDocumentsResult {
+  created: string[];
+  warnings?: string[];
 }
 
 export interface VoiceTranscript {

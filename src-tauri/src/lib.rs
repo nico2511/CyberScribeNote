@@ -1,6 +1,8 @@
 mod commands;
 mod fs_util;
+mod frontmatter;
 mod net_util;
+mod note_disk;
 mod vault_path;
 mod vault_history;
 mod ollama_sanitize;
@@ -16,8 +18,8 @@ use commands::{
     ollama_detect, ollama_install, ollama_pull_model, ollama_recommended_models,
     ollama_start_service, ollama_status, ollama_proactive_suggest, ollama_custom_prompt,
     ollama_summarize_note, ollama_transform_note, rag_query, rag_reindex, rag_reindex_note,
-    rag_remove_note, rag_status, read_note,
-    save_app_config, search_vault, setup_voice, voice_check_deps,
+    rag_remove_note, rag_status, read_note, get_note_fingerprint, save_app_config, search_vault,
+    setup_voice, voice_check_deps,
     voice_get_status, voice_install_deps, voice_list_whisper_cache, voice_models_dir,
     voice_preload_whisper_model, voice_restart, voice_toggle, write_note, VoiceState,
     fetch_page_meta, markitdown_install_deps, markitdown_status, check_app_update,
@@ -73,6 +75,7 @@ pub fn run() {
             set_vault_path,
             list_vault,
             read_note,
+            get_note_fingerprint,
             write_note,
             create_note,
             create_folder,

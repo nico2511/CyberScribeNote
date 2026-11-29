@@ -2,17 +2,63 @@
 
 const CONTEXT_BLOCK_RE = /^>\s*\*\*Contexte\*\*\s*[·:\-–—]\s*(.+)$/im;
 
+export type YamlFrontmatterBounds = {
+  /** Début du corps (offset dans le document d'origine). */
+  bodyStart: number;
+  /** Lignes YAML entre les délimiteurs (sans les `---`). */
+  yamlInner: string;
+};
+
+function stripUtf8Bom(content: string): { offset: number; tail: string } {
+  if (content.charCodeAt(0) === 0xfeff) {
+    return { offset: 1, tail: content.slice(1) };
+  }
+  return { offset: 0, tail: content };
+}
+
+const CLOSING_FENCE_RE = /(?:^|\r\n|\n)---(?:\r\n|\n|$)/;
+
+/** Localise un frontmatter YAML uniquement en tête de document (BOM / CRLF tolérés). */
+export function locateYamlFrontmatter(content: string): YamlFrontmatterBounds | null {
+  const { offset, tail } = stripUtf8Bom(content);
+  if (!tail.startsWith("---")) return null;
+
+  let afterOpen = 3;
+  if (tail.startsWith("---\r\n")) afterOpen = 5;
+  else if (tail.startsWith("---\n")) afterOpen = 4;
+  else if (tail.length <= 3) return null;
+
+  const rest = tail.slice(afterOpen);
+  const match = CLOSING_FENCE_RE.exec(rest);
+  if (!match) return null;
+
+  const yamlInner = rest.slice(0, match.index);
+  let bodyStart = offset + afterOpen + match.index + match[0].length;
+  while (bodyStart < content.length) {
+    const ch = content[bodyStart];
+    if (ch === "\n") {
+      bodyStart += 1;
+      continue;
+    }
+    if (ch === "\r" && content[bodyStart + 1] === "\n") {
+      bodyStart += 2;
+      continue;
+    }
+    break;
+  }
+
+  return { bodyStart, yamlInner };
+}
+
 export function parseNoteContext(content: string): string {
   const body = noteBody(content);
 
   const visible = body.match(CONTEXT_BLOCK_RE);
   if (visible?.[1]) return visible[1].trim();
 
-  if (!content.startsWith("---")) return "";
-  const end = content.indexOf("---", 3);
-  if (end === -1) return "";
-  const frontmatter = content.slice(3, end);
-  for (const line of frontmatter.split("\n")) {
+  const loc = locateYamlFrontmatter(content);
+  if (!loc) return "";
+  for (const line of loc.yamlInner.split(/\r\n|\n/)) {
     const trimmed = line.trim();
     if (trimmed.startsWith("context:")) {
       return stripYamlValue(trimmed.slice("context:".length));
@@ -52,35 +98,28 @@ export function noteBody(content: string): string {
 
 /** Offset exact du début du corps (après frontmatter YAML). */
 export function noteBodyRange(content: string): { body: string; start: number } {
-  if (!content.startsWith("---")) {
-    return { body: content, start: 0 };
-  }
-  const end = content.indexOf("---", 3);
-  if (end === -1) return { body: content, start: 0 };
-  let start = end + 3;
-  while (start < content.length && content[start] === "\n") start++;
-  return { body: content.slice(start), start };
+  const loc = locateYamlFrontmatter(content);
+  if (!loc) return { body: content, start: 0 };
+  return { body: content.slice(loc.bodyStart), start: loc.bodyStart };
 }
 
 function splitNoteParts(content: string): { prefix: string; body: string } {
-  if (!content.startsWith("---")) return { prefix: "", body: content };
-  const end = content.indexOf("---", 3);
-  if (end === -1) return { prefix: "", body: content };
+  const loc = locateYamlFrontmatter(content);
+  if (!loc) return { prefix: "", body: content };
+  const rawPrefix = content.slice(0, loc.bodyStart).replace(/\s*$/, "");
   return {
-    prefix: content.slice(0, end + 3) + "\n\n",
-    body: content.slice(end + 3).replace(/^\n+/, ""),
+    prefix: `${rawPrefix}\n\n`,
+    body: content.slice(loc.bodyStart).replace(/^\n+/, ""),
   };
 }
 
 function stripLegacyYamlContext(content: string): string {
-  if (!content.startsWith("---")) return content;
-  const end = content.indexOf("---", 3);
-  if (end === -1) return content;
+  const loc = locateYamlFrontmatter(content);
+  if (!loc) return content;
 
-  const frontmatter = content.slice(3, end);
-  const body = content.slice(end + 3).replace(/^\n+/, "");
-  const lines = frontmatter
-    .split("\n")
+  const body = content.slice(loc.bodyStart).replace(/^\n+/, "");
+  const lines = loc.yamlInner
+    .split(/\r\n|\n/)
     .filter((line) => {
       const t = line.trim();
       return !t.startsWith("context:") && !t.startsWith("objectif:");
@@ -125,12 +164,11 @@ function parseTagsValue(raw: string): string[] {
 /** Lit title / tags / dates du YAML (sans dépendre de gray-matter côté hot path). */
 export function parseFrontmatterMeta(content: string): NoteFrontmatterMeta {
   const empty: NoteFrontmatterMeta = { title: "", tags: [], created: "", updated: "" };
-  if (!content.startsWith("---")) return empty;
-  const end = content.indexOf("---", 3);
-  if (end === -1) return empty;
+  const loc = locateYamlFrontmatter(content);
+  if (!loc) return empty;
 
   const meta = { ...empty };
-  for (const line of content.slice(3, end).split("\n")) {
+  for (const line of loc.yamlInner.split(/\r\n|\n/)) {
     const trimmed = line.trim();
     if (trimmed.startsWith("title:")) meta.title = stripYamlValue(trimmed.slice(6));
     else if (trimmed.startsWith("tags:")) meta.tags = parseTagsValue(trimmed.slice(5));
@@ -147,15 +185,12 @@ function todayIso(): string {
 /** Met à jour `updated:` (crée le frontmatter si besoin). */
 export function touchUpdatedDate(content: string): string {
   const date = todayIso();
-  if (!content.startsWith("---")) {
+  if (!locateYamlFrontmatter(content)) {
     return `---\nupdated: ${date}\n---\n\n${content}`;
   }
-  const end = content.indexOf("---", 3);
-  if (end === -1) return content;
-  const fm = content.slice(3, end);
-  const body = content.slice(end + 3);
-  const lines = fm.split("\n").filter((l) => !l.trim().startsWith("updated:"));
-  // garder une ligne vide de début éventuelle
+  const loc = locateYamlFrontmatter(content)!;
+  const body = content.slice(loc.bodyStart);
+  const lines = loc.yamlInner.split(/\r\n|\n/).filter((l) => !l.trim().startsWith("updated:"));
   const core = lines.filter((l, i) => !(i === 0 && l.trim() === ""));
   core.push(`updated: ${date}`);
   return `---\n${core.join("\n").replace(/^\n+/, "").replace(/\n+$/, "")}\n---${body.startsWith("\n") ? body : `\n${body}`}`;
@@ -165,14 +200,12 @@ export function touchUpdatedDate(content: string): string {
 export function setFrontmatterTags(content: string, tags: string[]): string {
   const cleaned = [...new Set(tags.map((t) => t.trim()).filter(Boolean))];
   const tagsLine = `tags: [${cleaned.join(", ")}]`;
-  if (!content.startsWith("---")) {
+  if (!locateYamlFrontmatter(content)) {
     return `---\n${tagsLine}\nupdated: ${todayIso()}\n---\n\n${content}`;
   }
-  const end = content.indexOf("---", 3);
-  if (end === -1) return content;
-  const fm = content.slice(3, end);
-  const body = content.slice(end + 3);
-  const lines = fm.split("\n").filter((l) => !l.trim().startsWith("tags:"));
+  const loc = locateYamlFrontmatter(content)!;
+  const body = content.slice(loc.bodyStart);
+  const lines = loc.yamlInner.split(/\r\n|\n/).filter((l) => !l.trim().startsWith("tags:"));
   const core = lines.filter((l, i) => !(i === 0 && l.trim() === ""));
   core.push(tagsLine);
   return `---\n${core.join("\n").replace(/^\n+/, "").replace(/\n+$/, "")}\n---${body.startsWith("\n") ? body : `\n${body}`}`;

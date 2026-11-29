@@ -1,8 +1,9 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use crate::fs_util::atomic_write;
+use crate::note_disk::{assert_disk_unchanged, note_file_content_hash, note_file_mtime_ms};
 use crate::vault_history::{
     list_note_history_entries, migrate_folder_histories, migrate_note_history,
-    push_note_snapshot, read_note_version_content, remove_history_tree,
+    push_note_snapshot, read_note_version_content,
 };
 pub use crate::vault_history::NoteHistoryEntry;
 use serde::{Deserialize, Serialize};
@@ -169,12 +170,16 @@ fn normalize_image_ext(source: &Path, fallback: &str) -> Result<String, String> 
     Ok(ext)
 }
 
-fn unique_image_name(ext: &str) -> String {
-    format!(
-        "img_{}.{}",
-        chrono::Local::now().format("%Y%m%d_%H%M%S"),
-        ext
-    )
+fn unique_image_name_in_dir(dest_dir: &Path, ext: &str) -> String {
+    let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S_%3f");
+    let stem = format!("img_{stamp}");
+    let mut file_name = format!("{stem}.{ext}");
+    let mut n = 2u32;
+    while dest_dir.join(&file_name).exists() {
+        file_name = format!("{stem}-{n}.{ext}");
+        n += 1;
+    }
+    file_name
 }
 
 fn media_destination(
@@ -218,7 +223,7 @@ fn store_imported_bytes(
     use_global_media: bool,
 ) -> Result<String, String> {
     let (dest_dir, rel_prefix) = media_destination(root, note_path, use_global_media)?;
-    let filename = unique_image_name(ext);
+    let filename = unique_image_name_in_dir(&dest_dir, ext);
     let dest = dest_dir.join(&filename);
     atomic_write(&dest, bytes)?;
 
@@ -338,10 +343,16 @@ pub fn set_vault_path(app: tauri::AppHandle, path: Option<String>) -> Result<Str
     Ok(root.to_string_lossy().to_string())
 }
 
-#[tauri::command]
-pub fn list_vault() -> Result<Vec<VaultEntry>, String> {
+fn list_vault_sync() -> Result<Vec<VaultEntry>, String> {
     let root = ensure_vault()?;
     read_dir_recursive(&root, &root)
+}
+
+#[tauri::command]
+pub async fn list_vault() -> Result<Vec<VaultEntry>, String> {
+    tauri::async_runtime::spawn_blocking(list_vault_sync)
+        .await
+        .map_err(|e| format!("Liste du vault interrompue : {e}"))?
 }
 
 #[tauri::command]
@@ -354,8 +365,33 @@ pub fn read_note(relative_path: String) -> Result<String, String> {
     fs::read_to_string(&path).map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteDiskFingerprint {
+    pub content_hash: String,
+    pub mtime_ms: u64,
+}
+
 #[tauri::command]
-pub fn write_note(relative_path: String, content: String) -> Result<(), String> {
+pub fn get_note_fingerprint(relative_path: String) -> Result<NoteDiskFingerprint, String> {
+    require_md_extension(&relative_path)?;
+    let path = resolve_path(&relative_path)?;
+    if !path.is_file() {
+        return Err("Ce n'est pas un fichier".into());
+    }
+    Ok(NoteDiskFingerprint {
+        content_hash: note_file_content_hash(&path)?,
+        mtime_ms: note_file_mtime_ms(&path)?,
+    })
+}
+
+#[tauri::command]
+pub fn write_note(
+    relative_path: String,
+    content: String,
+    expected_content_hash: Option<String>,
+    force: Option<bool>,
+) -> Result<(), String> {
     require_md_extension(&relative_path)?;
     let root = ensure_vault()?;
     let path = resolve_path(&relative_path)?;
@@ -363,11 +399,19 @@ pub fn write_note(relative_path: String, content: String) -> Result<(), String> 
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
 
+    assert_disk_unchanged(&path, expected_content_hash.as_deref(), force.unwrap_or(false))?;
+
     let cfg = crate::commands::config::load_config();
     if cfg.note_history_enabled && path.is_file() {
         if let Ok(prev) = fs::read_to_string(&path) {
             if prev != content {
-                let _ = push_note_snapshot(&root, &relative_path, &prev, cfg.note_history_max);
+                let _ = push_note_snapshot(
+                    &root,
+                    &relative_path,
+                    &prev,
+                    cfg.note_history_max,
+                    false,
+                );
             }
         }
     }
@@ -396,7 +440,13 @@ pub fn restore_note_version(relative_path: String, version_id: String) -> Result
     let path = resolve_path(&relative_path)?;
     if cfg.note_history_enabled && path.is_file() {
         if let Ok(prev) = fs::read_to_string(&path) {
-            let _ = push_note_snapshot(&root, &relative_path, &prev, cfg.note_history_max);
+            let _ = push_note_snapshot(
+                &root,
+                &relative_path,
+                &prev,
+                cfg.note_history_max,
+                true,
+            );
         }
     }
     if let Some(parent) = path.parent() {
@@ -443,35 +493,16 @@ fn txt_body_to_markdown(stem: &str, body: &str) -> String {
     )
 }
 
-/// Parcourt le vault : chaque .txt/.text → note .md, puis suppression du .txt source.
-/// Si un .md jumeau existe déjà, le .txt orphelin est tout de même retiré.
+/// Parcourt le vault : chaque .txt/.text sans .md jumeau → note .md (copie, sans supprimer le .txt).
+/// Si un .md jumeau existe déjà, il n'est pas écrasé et le .txt est conservé.
 #[tauri::command]
-pub fn sync_txt_notes() -> Result<Vec<String>, String> {
-    let root = ensure_vault()?;
-    let mut txts = Vec::new();
-    collect_txt_files(&root, &mut txts);
-    let mut created = Vec::new();
-
-    for txt in txts {
-        let Some(stem) = txt.file_stem().map(|s| s.to_string_lossy().to_string()) else {
-            continue;
-        };
-        let md = txt.with_extension("md");
-        if !md.exists() {
-            let body = fs::read_to_string(&txt).map_err(|e| e.to_string())?;
-            let content = txt_body_to_markdown(&stem, &body);
-            atomic_write(&md, content.as_bytes())?;
-            let relative = md
-                .strip_prefix(&root)
-                .map_err(|e| e.to_string())?
-                .to_string_lossy()
-                .replace('\\', "/");
-            created.push(relative);
-        }
-        // Toujours supprimer le .txt après conversion (ou s'il restait un orphelin).
-        let _ = fs::remove_file(&txt);
-    }
-    Ok(created)
+pub async fn sync_txt_notes() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let root = ensure_vault()?;
+        sync_txt_notes_in_dir(&root)
+    })
+    .await
+    .map_err(|e| format!("Synchronisation TXT interrompue : {e}"))?
 }
 
 #[tauri::command]
@@ -513,8 +544,7 @@ pub fn create_note(parent_path: String, name: String) -> Result<String, String> 
 }
 
 /// Importe des fichiers .txt (ex. export Nextcloud) vers des notes .md du vault.
-#[tauri::command]
-pub fn import_text_files(paths: Vec<String>, parent_path: String) -> Result<Vec<String>, String> {
+fn import_text_files_sync(paths: Vec<String>, parent_path: String) -> Result<Vec<String>, String> {
     let root = ensure_vault()?;
     let parent = if parent_path.trim().is_empty() {
         root.clone()
@@ -586,6 +616,16 @@ pub fn import_text_files(paths: Vec<String>, parent_path: String) -> Result<Vec<
 }
 
 #[tauri::command]
+pub async fn import_text_files(
+    paths: Vec<String>,
+    parent_path: String,
+) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || import_text_files_sync(paths, parent_path))
+        .await
+        .map_err(|e| format!("Import texte interrompu : {e}"))?
+}
+
+#[tauri::command]
 pub fn create_folder(parent_path: String, name: String) -> Result<String, String> {
     let root = ensure_vault()?;
     let safe_name = sanitize_name(&name)?;
@@ -610,6 +650,48 @@ pub fn create_folder(parent_path: String, name: String) -> Result<String, String
         .replace('\\', "/"))
 }
 
+pub(crate) type TrashDeleter = fn(&Path) -> Result<(), String>;
+
+pub(crate) fn default_trash_deleter(path: &Path) -> Result<(), String> {
+    trash::delete(path).map_err(|e| format!("Envoi à la corbeille impossible : {e}"))
+}
+
+/// Supprime une note `.md` : jumeaux txt retirés, note vers la corbeille, historique conservé.
+pub(crate) fn delete_vault_md_note(
+    _root: &Path,
+    note_path: &Path,
+    _relative_path: &str,
+    trash_deleter: TrashDeleter,
+) -> Result<(), String> {
+    for ext in ["txt", "text"] {
+        let sibling = note_path.with_extension(ext);
+        if sibling.is_file() {
+            let _ = fs::remove_file(&sibling);
+        }
+    }
+    trash_deleter(note_path)
+}
+
+/// Renomme une note `.md` et migre son historique si le renommage réussit.
+pub(crate) fn rename_vault_md_note(
+    root: &Path,
+    source: &Path,
+    dest: &Path,
+    old_relative: &str,
+    new_relative: &str,
+) -> Result<(), String> {
+    fs::rename(source, dest).map_err(|e| format!("Renommage impossible : {e}"))?;
+    migrate_note_history(root, old_relative, new_relative)?;
+    for ext in ["txt", "text"] {
+        let sibling = source.with_extension(ext);
+        if sibling.is_file() {
+            let new_sibling = dest.with_extension(ext);
+            let _ = fs::rename(&sibling, &new_sibling);
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn delete_item(relative_path: String) -> Result<(), String> {
     let path = resolve_path(&relative_path)?;
@@ -624,23 +706,14 @@ pub fn delete_item(relative_path: String) -> Result<(), String> {
         return fs::remove_dir(&path).map_err(|e| e.to_string());
     }
 
-    // Si on supprime un .md issu du sync TXT, retirer aussi le jumeau .txt/.text
-    // sinon la prochaine sync recrée immédiatement le .md.
     let is_md = path
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.eq_ignore_ascii_case("md"))
         .unwrap_or(false);
     if is_md {
-        for ext in ["txt", "text"] {
-            let sibling = path.with_extension(ext);
-            if sibling.is_file() {
-                let _ = fs::remove_file(&sibling);
-            }
-        }
-        if let Ok(root) = ensure_vault() {
-            remove_history_tree(&root, &relative_path);
-        }
+        let root = ensure_vault()?;
+        return delete_vault_md_note(&root, &path, &relative_path, default_trash_deleter);
     }
 
     fs::remove_file(&path).map_err(|e| e.to_string())
@@ -768,32 +841,25 @@ pub fn rename_note(relative_path: String, new_name: String) -> Result<String, St
         .to_string_lossy()
         .replace('\\', "/");
 
-    migrate_note_history(&root, &relative_path, &new_relative)?;
-
-    fs::rename(&source, &dest).map_err(|e| format!("Renommage impossible : {e}"))?;
-
-    for ext in ["txt", "text"] {
-        let sibling = source.with_extension(ext);
-        if sibling.is_file() {
-            let new_sibling = dest.with_extension(ext);
-            let _ = fs::rename(&sibling, &new_sibling);
-        }
-    }
+    rename_vault_md_note(&root, &source, &dest, &relative_path, &new_relative)?;
 
     Ok(new_relative)
 }
 
 #[tauri::command]
-pub fn export_note(relative_path: String, destination: String) -> Result<(), String> {
-    require_md_extension(&relative_path)?;
-    let source = resolve_path(&relative_path)?;
-    let dest = validate_export_destination(&destination)?;
-    fs::copy(&source, &dest).map_err(|e| e.to_string())?;
-    Ok(())
+pub async fn export_note(relative_path: String, destination: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        require_md_extension(&relative_path)?;
+        let source = resolve_path(&relative_path)?;
+        let dest = validate_export_destination(&destination)?;
+        fs::copy(&source, &dest).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Export interrompu : {e}"))?
 }
 
-#[tauri::command]
-pub fn import_image(
+fn import_image_sync(
     source_path: String,
     note_path: Option<String>,
     use_global_media: Option<bool>,
@@ -820,6 +886,19 @@ pub fn import_image(
         note_path.as_deref(),
         use_global_media.unwrap_or(false),
     )
+}
+
+#[tauri::command]
+pub async fn import_image(
+    source_path: String,
+    note_path: Option<String>,
+    use_global_media: Option<bool>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        import_image_sync(source_path, note_path, use_global_media)
+    })
+    .await
+    .map_err(|e| format!("Import image interrompu : {e}"))?
 }
 
 #[tauri::command]
@@ -935,20 +1014,64 @@ fn search_in_dir(dir: &Path, root: &Path, query: &str, results: &mut Vec<SearchR
 }
 
 #[tauri::command]
-pub fn search_vault(query: String) -> Result<Vec<SearchResult>, String> {
-    if query.trim().is_empty() {
-        return Ok(vec![]);
-    }
+pub async fn search_vault(query: String) -> Result<Vec<SearchResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if query.trim().is_empty() {
+            return Ok(vec![]);
+        }
 
-    let root = ensure_vault()?;
-    let mut results = Vec::new();
-    search_in_dir(&root, &root, query.trim(), &mut results);
-    results.truncate(20);
-    Ok(results)
+        let root = ensure_vault()?;
+        let mut results = Vec::new();
+        search_in_dir(&root, &root, query.trim(), &mut results);
+        results.truncate(20);
+        Ok(results)
+    })
+    .await
+    .map_err(|e| format!("Recherche interrompue : {e}"))?
+}
+
+/// Logique de conversion TXT → MD testable sans vault système (répertoire passé en argument).
+pub(crate) fn sync_txt_notes_in_dir(root: &Path) -> Result<Vec<String>, String> {
+    let mut txts = Vec::new();
+    collect_txt_files(root, &mut txts);
+    let mut created = Vec::new();
+
+    for txt in txts {
+        let Some(stem) = txt.file_stem().map(|s| s.to_string_lossy().to_string()) else {
+            continue;
+        };
+        let md = txt.with_extension("md");
+        if !md.exists() {
+            let body = fs::read_to_string(&txt).map_err(|e| e.to_string())?;
+            let content = txt_body_to_markdown(&stem, &body);
+            atomic_write(&md, content.as_bytes())?;
+            let relative = md
+                .strip_prefix(root)
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .replace('\\', "/");
+            created.push(relative);
+        }
+    }
+    Ok(created)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn temp_vault_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cyberscribe_txt_sync_{}_{}",
+            label,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp vault");
+        dir
+    }
+
     #[test]
     fn rejects_non_md_for_read_write() {
         assert!(super::require_md_extension("note.txt").is_err());
@@ -962,4 +1085,217 @@ mod tests {
         assert!(super::validate_image_magic(&[0x00, 0x01], "png").is_err());
     }
 
+    #[test]
+    fn txt_sync_creates_md_and_keeps_txt() {
+        let root = temp_vault_dir("creates_md");
+        let txt = root.join("note_demo.txt");
+        fs::write(&txt, "corps de test").unwrap();
+
+        let created = super::sync_txt_notes_in_dir(&root).expect("sync");
+        assert_eq!(created, vec!["note_demo.md"]);
+
+        assert!(root.join("note_demo.md").is_file());
+        assert!(
+            txt.is_file(),
+            "le fichier .txt source doit être conservé après conversion"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn txt_sync_does_not_overwrite_existing_md() {
+        let root = temp_vault_dir("no_overwrite");
+        let txt = root.join("existant.txt");
+        let md = root.join("existant.md");
+        fs::write(&txt, "nouveau contenu txt").unwrap();
+        fs::write(&md, "---\ntitle: Existant\n---\n\n# Contenu original\n").unwrap();
+
+        let created = super::sync_txt_notes_in_dir(&root).expect("sync");
+        assert!(created.is_empty(), "aucun .md ne doit être recréé");
+
+        let content = fs::read_to_string(&md).unwrap();
+        assert!(
+            content.contains("Contenu original"),
+            "le .md existant ne doit pas être écrasé"
+        );
+        assert!(txt.is_file(), "le .txt doit être conservé");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn txt_sync_default_config_is_disabled() {
+        let cfg = crate::commands::config::AppConfig::default();
+        assert!(
+            !cfg.txt_sync_enabled,
+            "txt_sync_enabled doit être désactivé par défaut (opt-in)"
+        );
+    }
+
+    /// Reproduit la collision : deux écritures avec le même nom d'image laissent un seul fichier.
+    #[test]
+    fn same_image_basename_overwrites_previous_file() {
+        let dir = std::env::temp_dir().join(format!("csn_img_collision_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir temp");
+
+        let colliding_name = format!(
+            "img_{}.png",
+            chrono::Local::now().format("%Y%m%d_%H%M%S")
+        );
+        let path = dir.join(&colliding_name);
+        crate::fs_util::atomic_write(&path, b"first-bytes").expect("write first");
+        crate::fs_util::atomic_write(&path, b"second-bytes").expect("write second");
+
+        let only = fs::read_dir(&dir)
+            .expect("read_dir")
+            .flatten()
+            .count();
+        assert_eq!(only, 1, "une seule entrée après collision de nom");
+        assert_eq!(
+            fs::read(&path).expect("read"),
+            b"second-bytes",
+            "la seconde importation écrase la première"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unique_image_filenames_include_subsecond_precision() {
+        let dir = std::env::temp_dir().join(format!("csn_img_stamp_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir temp");
+
+        let name = super::unique_image_name_in_dir(&dir, "jpg");
+        let stamp = name
+            .strip_prefix("img_")
+            .and_then(|s| s.strip_suffix(".jpg"))
+            .expect("format img_STAMP.ext");
+        assert!(
+            stamp.len() > 15,
+            "horodatage avec millisecondes ou suffixe anti-collision"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unique_image_name_in_dir_preserves_two_imports_in_same_second() {
+        let dir = std::env::temp_dir().join(format!("csn_img_unique_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir temp");
+
+        let name_a = super::unique_image_name_in_dir(&dir, "png");
+        crate::fs_util::atomic_write(&dir.join(&name_a), b"img-a").expect("write a");
+        let name_b = super::unique_image_name_in_dir(&dir, "png");
+        crate::fs_util::atomic_write(&dir.join(&name_b), b"img-b").expect("write b");
+
+        assert_ne!(name_a, name_b, "deux noms distincts");
+        assert!(dir.join(&name_a).exists());
+        assert!(dir.join(&name_b).exists());
+        assert_eq!(fs::read(dir.join(&name_a)).expect("read a"), b"img-a");
+        assert_eq!(fs::read(dir.join(&name_b)).expect("read b"), b"img-b");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod vault_note_lifecycle_tests {
+    use super::{delete_vault_md_note, rename_vault_md_note};
+    use crate::vault_history::{history_key, push_note_snapshot, resolve_history_dir};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn mock_trash_delete(path: &Path) -> Result<(), String> {
+        fs::remove_file(path).map_err(|e| e.to_string())
+    }
+
+    fn temp_vault_dir() -> PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("csn-vault-lifecycle-{stamp}"));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn cleanup(root: &Path) {
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn default_trash_deleter_removes_note_file() {
+        let root = temp_vault_dir();
+        let note = root.join("corbeille.md");
+        fs::write(&note, "# probe\n").unwrap();
+        super::default_trash_deleter(&note).expect("trash::delete sur cette VM");
+        assert!(!note.exists());
+        cleanup(&root);
+    }
+
+    #[test]
+    fn delete_vault_md_note_preserves_history() {
+        let root = temp_vault_dir();
+        let rel = "note.md";
+        let note = root.join(rel);
+        fs::write(&note, "# Titre\n").unwrap();
+        push_note_snapshot(&root, rel, "v1", 10, true).unwrap();
+        assert!(resolve_history_dir(&root, rel).is_dir());
+
+        delete_vault_md_note(&root, &note, rel, mock_trash_delete).unwrap();
+
+        assert!(!note.exists());
+        assert!(
+            resolve_history_dir(&root, rel).is_dir(),
+            "l'historique doit rester après suppression de la note"
+        );
+        cleanup(&root);
+    }
+
+    #[test]
+    fn rename_vault_md_note_keeps_history_when_rename_fails() {
+        let root = temp_vault_dir();
+        let old_rel = "a.md";
+        let new_rel = "dossier_inexistant/b.md";
+        let source = root.join(old_rel);
+        let dest = root.join(new_rel);
+        fs::write(&source, "# A\n").unwrap();
+        push_note_snapshot(&root, old_rel, "snap", 10, true).unwrap();
+        let old_key = history_key(old_rel);
+
+        let err = rename_vault_md_note(&root, &source, &dest, old_rel, new_rel);
+        assert!(err.is_err());
+        assert!(source.exists());
+        assert!(
+            root.join(".history").join(old_key).is_dir(),
+            "l'historique doit rester à l'ancien emplacement si le renommage échoue"
+        );
+        cleanup(&root);
+    }
+
+    #[test]
+    fn rename_vault_md_note_migrates_history_on_success() {
+        let root = temp_vault_dir();
+        let old_rel = "old.md";
+        let new_rel = "new.md";
+        let source = root.join(old_rel);
+        let dest = root.join(new_rel);
+        fs::write(&source, "# Old\n").unwrap();
+        push_note_snapshot(&root, old_rel, "snap", 10, true).unwrap();
+        let old_key = history_key(old_rel);
+        let new_key = history_key(new_rel);
+
+        rename_vault_md_note(&root, &source, &dest, old_rel, new_rel).unwrap();
+
+        assert!(!source.exists());
+        assert!(dest.exists());
+        assert!(!root.join(".history").join(old_key).exists());
+        assert!(root.join(".history").join(new_key).is_dir());
+        cleanup(&root);
+    }
 }
