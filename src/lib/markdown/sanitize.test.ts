@@ -18,4 +18,11 @@ describe("sanitizeTipTapHtml", () => {
     const html = '<span data-wikilink="Note" class="wikilink">[[Note]]</span>';
     expect(sanitizeTipTapHtml(html)).toContain('data-wikilink="Note"');
   });
+
+  it("preserves GFM table markup", () => {
+    const html =
+      "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>";
+    expect(sanitizeTipTapHtml(html)).toContain("<table>");
+    expect(sanitizeTipTapHtml(html)).toContain("<td>1</td>");
+  });
 });

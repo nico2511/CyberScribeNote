@@ -29,6 +29,13 @@ const ALLOWED_TAGS = [
   "br",
   "hr",
   "input",
+  "table",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "th",
+  "td",
 ];
 
 const ALLOWED_ATTR = [
@@ -45,6 +52,10 @@ const ALLOWED_ATTR = [
   "type",
   "checked",
   "disabled",
+  "colspan",
+  "rowspan",
+  "colwidth",
+  "align",
 ];
 
 export function sanitizeTipTapHtml(html: string): string {
@@ -63,4 +74,24 @@ export function escapeHtml(text: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+const SAFE_ALIGN_BLOCK =
+  /^<(p|h[1-6])\s+style="text-align:\s*(center|right|justify)\s*">\s*([\s\S]*?)\s*<\/\1>\s*$/i;
+
+/** Blocs d'alignement TipTap/Turndown : seul style text-align sur p ou h1–h6. */
+export function isSafeAlignmentHtml(html: string): boolean {
+  const trimmed = html.trim();
+  if (!SAFE_ALIGN_BLOCK.test(trimmed)) return false;
+  return !/[<>]/.test(trimmed.replace(/<\/?(?:p|h[1-6])\b[^>]*>/gi, ""));
+}
+
+const SAFE_IMG_RE =
+  /^<img\s[^>]*\bsrc="[^"]*"[^>]*\bdata-md-src="[^"]*"[^>]*\/?>$/i;
+
+/** Images issues du pont Markdown (data-md-src + pas de gestionnaire d'événement). */
+export function isSafeEditorImageHtml(html: string): boolean {
+  const trimmed = html.trim();
+  if (!SAFE_IMG_RE.test(trimmed)) return false;
+  return !/\bon\w+\s*=/i.test(trimmed);
 }
