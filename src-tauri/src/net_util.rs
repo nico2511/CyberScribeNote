@@ -56,6 +56,11 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
     }
 }
 
+fn is_cgnat_ipv4(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    o[0] == 100 && (64..=127).contains(&o[1])
+}
+
 fn is_blocked_ipv4(ip: Ipv4Addr) -> bool {
     ip.is_loopback()
         || ip.is_private()
@@ -64,7 +69,7 @@ fn is_blocked_ipv4(ip: Ipv4Addr) -> bool {
         || ip.is_broadcast()
         || ip.octets()[0] == 0
         || ip == Ipv4Addr::new(169, 254, 169, 254)
-        || ip == Ipv4Addr::new(100, 64, 0, 0) // CGNAT
+        || is_cgnat_ipv4(ip)
 }
 
 fn is_blocked_ipv6(ip: Ipv6Addr) -> bool {
@@ -97,5 +102,22 @@ mod tests {
     #[test]
     fn allows_ollama_localhost() {
         assert!(validate_ollama_host("http://127.0.0.1:11434").is_ok());
+    }
+
+    #[test]
+    fn blocks_cgnat_range_for_fetch_meta() {
+        assert!(validate_public_http_url("https://100.64.0.1/").is_err());
+        assert!(validate_public_http_url("https://100.127.255.254/").is_err());
+        assert!(validate_public_http_url("https://100.63.255.255/").is_ok());
+        assert!(validate_public_http_url("https://100.128.0.0/").is_ok());
+    }
+
+    #[test]
+    fn cgnat_boundaries() {
+        use std::net::Ipv4Addr;
+        assert!(super::is_blocked_ipv4(Ipv4Addr::new(100, 64, 0, 1)));
+        assert!(super::is_blocked_ipv4(Ipv4Addr::new(100, 127, 255, 254)));
+        assert!(!super::is_blocked_ipv4(Ipv4Addr::new(100, 63, 255, 255)));
+        assert!(!super::is_blocked_ipv4(Ipv4Addr::new(100, 128, 0, 0)));
     }
 }

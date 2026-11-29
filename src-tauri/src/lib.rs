@@ -17,6 +17,7 @@ use commands::{
     restore_note_version, sync_txt_notes, move_vault_item, rename_note, ollama_delete_model,
     ollama_detect, ollama_install, ollama_pull_model, ollama_recommended_models,
     ollama_start_service, ollama_status, ollama_proactive_suggest, ollama_custom_prompt,
+    ollama_custom_prompt_stream, ollama_chat_stream, ollama_cancel_request, OllamaCancelState,
     ollama_summarize_note, ollama_transform_note, rag_query, rag_reindex, rag_reindex_note,
     rag_remove_note, rag_status, read_note, get_note_fingerprint, save_app_config, search_vault,
     setup_voice, voice_check_deps,
@@ -48,6 +49,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Arc::new(Mutex::new(VoiceState::default())))
+        .manage(OllamaCancelState::default())
         .setup(|app| {
             if let Err(e) = commands::vault::register_vault_asset_scope(app.handle()) {
                 eprintln!("Asset scope vault: {e}");
@@ -104,6 +106,9 @@ pub fn run() {
             ollama_install,
             ollama_start_service,
             ollama_custom_prompt,
+            ollama_custom_prompt_stream,
+            ollama_chat_stream,
+            ollama_cancel_request,
             ollama_summarize_note,
             ollama_proactive_suggest,
             ollama_transform_note,

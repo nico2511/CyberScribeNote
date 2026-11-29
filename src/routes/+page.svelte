@@ -5,6 +5,7 @@
   import { registerVoiceListeners, type VoiceCrashState } from "$lib/app/voiceListeners";
   import { resolveFirstRunUi } from "$lib/app/appBootstrap";
   import { runAppStartup } from "$lib/app/appStartup";
+  import { registerOllamaStreamListeners } from "$lib/app/ollamaStream";
   import { runStartupUpdateCheck } from "$lib/app/updateCheck";
   import {
     createNoteWithPrompt,
@@ -676,6 +677,8 @@
         voiceCrash,
       )),
     );
+
+    unlisteners.push(await registerOllamaStreamListeners());
 
     const firstRun = resolveFirstRunUi();
     setupOpen = firstRun.setupOpen;
