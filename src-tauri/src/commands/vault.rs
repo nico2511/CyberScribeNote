@@ -946,8 +946,6 @@ pub(crate) fn sync_txt_notes_in_dir(root: &Path) -> Result<Vec<String>, String> 
                 .replace('\\', "/");
             created.push(relative);
         }
-        // Toujours supprimer le .txt après conversion (ou s'il restait un orphelin).
-        let _ = fs::remove_file(&txt);
     }
     Ok(created)
 }

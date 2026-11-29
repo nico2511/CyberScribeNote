@@ -43,7 +43,7 @@
     whisperProfile: "fast",
     maxRecordSeconds: 90,
     vaultPath: null,
-    txtSyncEnabled: true,
+    txtSyncEnabled: false,
     noteHistoryEnabled: true,
     noteHistoryMax: 25,
     checkUpdatesOnStartup: true,
@@ -645,7 +645,7 @@
             <input
               type="checkbox"
               class="mt-0.5"
-              checked={config.txtSyncEnabled !== false}
+              checked={config.txtSyncEnabled === true}
               onchange={(e) => {
                 config.txtSyncEnabled = (e.currentTarget as HTMLInputElement).checked;
                 void saveConfig();
@@ -654,9 +654,9 @@
             <span>
               <span class="font-medium">Conversion TXT → MD</span>
               <span class="block text-text-muted">
-                À chaque actualisation du vault, chaque .txt/.text est converti en note .md
-                puis le fichier .txt source est <strong>supprimé</strong> (le vault reste en
-                Markdown uniquement). Désactivez si vous devez conserver les .txt originaux.
+                À chaque actualisation du vault, chaque .txt/.text sans note .md jumelle reçoit
+                une copie en .md ; les fichiers .txt et les .md déjà présents ne sont ni supprimés
+                ni écrasés. Désactivé par défaut — activez pour importer automatiquement vos .txt.
               </span>
             </span>
           </label>
@@ -707,7 +707,7 @@
                 message =
                   created.length === 0
                     ? "Aucun .txt à convertir (ou déjà convertis)."
-                    : `${created.length} note(s) .md créée(s) — sources .txt supprimées`;
+                    : `${created.length} note(s) .md créée(s) — fichiers .txt conservés`;
                 notify({ kind: "success", title: "TXT → MD", message, key: "txt-sync" });
                 onVaultChanged?.(currentVault);
               } catch (e) {
@@ -717,7 +717,7 @@
               }
             }}
           >
-            Convertir les .txt maintenant (supprime les sources)
+            Convertir les .txt maintenant (conserve les sources)
           </button>
         </section>
 
