@@ -1,10 +1,12 @@
 import { formatSummaryAppendix } from "$lib/ai/languages";
 import { parseTagsProposal } from "$lib/ai/skills";
 import { repairCorruptedWikilinkMarkdown, mergeBodyMarkdown } from "$lib/markdown/bridge";
-import { setFrontmatterTags } from "$lib/note/frontmatter";
+import { locateSelectionInContent } from "$lib/note/caret";
+import { noteBody, setFrontmatterTags } from "$lib/note/frontmatter";
 import { replaceTextRange } from "$lib/voice/commands";
 import { aiQueue } from "$lib/stores/aiQueue.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
+import { notify } from "$lib/stores/notifications";
 import type { BuddyTip } from "$lib/ai/scribeBuddy";
 
 export type ApplySuggestionDeps = {
@@ -17,9 +19,58 @@ export type ApplySuggestionDeps = {
   refreshBuddyTip: () => void;
 };
 
-export function applySuggestion(deps: ApplySuggestionDeps, id: string): void {
+function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0;
+  let count = 0;
+  let pos = 0;
+  while (true) {
+    const idx = haystack.indexOf(needle, pos);
+    if (idx < 0) break;
+    count++;
+    pos = idx + Math.max(1, needle.length);
+  }
+  return count;
+}
+
+/** Retrouve la plage à remplacer, ou null si introuvable / ambigu. */
+export function resolveSelectionRange(
+  content: string,
+  selection: { start: number; end: number; text: string },
+): { start: number; end: number } | null {
+  const { text, start, end } = selection;
+  if (!text) return null;
+
+  if (start >= 0 && end <= content.length && content.slice(start, end) === text) {
+    return { start, end };
+  }
+
+  const located = locateSelectionInContent(content, selection);
+  if (located && content.slice(located.start, located.end) === text) {
+    return located;
+  }
+
+  if (countOccurrences(content, text) === 1) {
+    const idx = content.indexOf(text);
+    return { start: idx, end: idx + text.length };
+  }
+
+  return null;
+}
+
+export function contentStillMatchesOriginal(content: string, originalText: string): boolean {
+  if (!originalText.trim()) return true;
+  if (content === originalText) return true;
+  return noteBody(content) === originalText;
+}
+
+function refuseApply(deps: ApplySuggestionDeps, message: string, title = "Suggestion") {
+  deps.setStatus(message);
+  notify({ kind: "warning", title, message, key: "apply-suggestion" });
+}
+
+export function applySuggestion(deps: ApplySuggestionDeps, id: string): boolean {
   const suggestion = aiQueue.aiSuggestions.find((s) => s.id === id);
-  if (!suggestion) return;
+  if (!suggestion) return false;
   if (
     suggestion.notePath &&
     noteSession.selectedPath &&
@@ -27,7 +78,7 @@ export function applySuggestion(deps: ApplySuggestionDeps, id: string): void {
   ) {
     aiQueue.aiSuggestions = aiQueue.aiSuggestions.filter((s) => s.id !== id);
     deps.setStatus("Suggestion d'une autre note — ignorée.");
-    return;
+    return false;
   }
 
   deps.silenceAiHelpers(
@@ -39,10 +90,18 @@ export function applySuggestion(deps: ApplySuggestionDeps, id: string): void {
   );
 
   if (suggestion.applyMode === "tags" || suggestion.skillId === "tags") {
+    if (!contentStillMatchesOriginal(noteSession.content, suggestion.originalText)) {
+      refuseApply(
+        deps,
+        "La note a changé depuis la proposition de tags — appliquez à nouveau si besoin.",
+        "Tags",
+      );
+      return false;
+    }
     const tags = parseTagsProposal(suggestion.proposedText);
     if (!tags.length) {
       deps.setStatus("Aucun tag valide à appliquer.");
-      return;
+      return false;
     }
     deps.onContentChange(setFrontmatterTags(noteSession.content, tags));
     aiQueue.aiSuggestions = aiQueue.aiSuggestions.filter((s) => s.id !== id);
@@ -56,7 +115,7 @@ export function applySuggestion(deps: ApplySuggestionDeps, id: string): void {
       setTimeout(() => deps.refreshBuddyTip(), 1800);
     }
     deps.setStatus("Tags appliqués au frontmatter.");
-    return;
+    return true;
   }
 
   if (suggestion.applyMode === "append" || suggestion.action === "summarize") {
@@ -67,22 +126,46 @@ export function applySuggestion(deps: ApplySuggestionDeps, id: string): void {
     deps.setEditorCursor(noteSession.content.length + block.length);
     deps.onContentChange(noteSession.content + block);
   } else if (suggestion.selection) {
-    const start = suggestion.selection.start;
+    const range = resolveSelectionRange(noteSession.content, suggestion.selection);
+    if (!range) {
+      refuseApply(
+        deps,
+        "Passage introuvable ou ambigu dans la note — la suggestion n'a pas été appliquée.",
+        "Sélection",
+      );
+      return false;
+    }
     const proposed = suggestion.proposedText;
     deps.onContentChange(
-      replaceTextRange(noteSession.content, start, suggestion.selection.end, proposed),
+      replaceTextRange(noteSession.content, range.start, range.end, proposed),
     );
-    deps.setEditorCursor(start + proposed.length);
+    deps.setEditorCursor(range.start + proposed.length);
   } else if (
     suggestion.action === "translate" ||
     suggestion.action === "reformulate" ||
     suggestion.action === "correct" ||
     suggestion.action === "custom"
   ) {
+    if (!contentStillMatchesOriginal(noteSession.content, suggestion.originalText)) {
+      refuseApply(
+        deps,
+        "La note a été modifiée depuis la proposition — relancez l'action ou appliquez à nouveau.",
+        suggestion.label || "Suggestion",
+      );
+      return false;
+    }
     const next = mergeBodyMarkdown(noteSession.content, suggestion.proposedText.trim() + "\n");
     deps.setEditorCursor(Math.min(next.length, Math.max(1, suggestion.proposedText.length)));
     deps.onContentChange(next);
   } else {
+    if (!contentStillMatchesOriginal(noteSession.content, suggestion.originalText)) {
+      refuseApply(
+        deps,
+        "La note a été modifiée depuis la proposition — relancez l'action ou appliquez à nouveau.",
+        suggestion.label || "Suggestion",
+      );
+      return false;
+    }
     deps.onContentChange(suggestion.proposedText);
     deps.setEditorCursor(Math.min(suggestion.proposedText.length, noteSession.content.length));
   }
@@ -100,4 +183,5 @@ export function applySuggestion(deps: ApplySuggestionDeps, id: string): void {
   deps.setStatus(
     suggestion.action === "summarize" ? "Résumé ajouté en fin de note." : "Suggestion appliquée.",
   );
+  return true;
 }

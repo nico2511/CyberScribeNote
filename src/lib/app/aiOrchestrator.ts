@@ -34,7 +34,6 @@ import {
 import { hasMeaningfulDiff } from "$lib/ai/textDiff";
 import { repairMarkdownProposal } from "$lib/markdown/repair";
 import { buildOutlineSection } from "$lib/markdown/structure";
-import { mergeBodyMarkdown } from "$lib/markdown/bridge";
 import { noteBody } from "$lib/note/frontmatter";
 import { locateSelectionInContent } from "$lib/note/caret";
 import { flattenNotes, noteStem } from "$lib/vault/wikilinks";
@@ -42,7 +41,7 @@ import { aiQueue, pushSuggestion, stillCurrentAiRequest } from "$lib/stores/aiQu
 import { noteSession } from "$lib/stores/noteSession.svelte";
 import { notify } from "$lib/stores/notifications";
 import type { AiAction, VaultEntry } from "$lib/types";
-import { replaceTextRange, type AiActionRequest, type TextSelection } from "$lib/voice/commands";
+import type { AiActionRequest, TextSelection } from "$lib/voice/commands";
 import { formatRelatedAppendix, relatedProposalStaysOnContext } from "$lib/app/relatedAppendix";
 import { runFolderIndexSkill } from "$lib/app/folderIndexSkill";
 import { beginOllamaStream, clearOllamaStream } from "$lib/app/ollamaStream";
@@ -209,43 +208,12 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
 
     const isSummary = action === "summarize";
 
-    if (!isSummary && action === "translate" && sel) {
-      const range = locateSelectionInContent(deps.content, sel) ?? {
-        start: sel.start,
-        end: sel.end,
-      };
-      const next = replaceTextRange(deps.content, range.start, range.end, proposal);
-      deps.silenceAiHelpers(120000);
-      deps.onContentChange(next);
-      deps.setEditorCursor(range.start + proposal.length);
-      deps.setLastCaretOffset(range.start + proposal.length);
-      aiQueue.companionOpen = true;
-      deps.setStatus(`${labels[action]} appliquée à la sélection.`);
-      notify({
-        kind: "success",
-        title: "Traduction",
-        message: `Sélection traduite (${proposal.length} car.)`,
-        key: "ai-translate",
-      });
-      return;
-    }
-
     if (
-      fullNote &&
       !isSummary &&
-      (action === "translate" || action === "reformulate" || action === "correct")
+      sel &&
+      (action === "reformulate" || action === "correct" || action === "translate")
     ) {
-      const next = mergeBodyMarkdown(deps.content, proposal.trim() + "\n");
-      deps.silenceAiHelpers(action === "translate" ? 120000 : 90000);
-      deps.onContentChange(next);
-      deps.setEditorCursor(Math.min(next.length, Math.max(1, proposal.length)));
-      aiQueue.companionOpen = true;
-      deps.setStatus(`${labels[action]} appliquée à la note.`);
-      return;
-    }
-
-    if (!isSummary && (action === "reformulate" || action === "correct") && sel) {
-      deps.silenceAiHelpers(60000);
+      deps.silenceAiHelpers(action === "translate" ? 120000 : 60000);
     }
 
     pushSuggestion({
