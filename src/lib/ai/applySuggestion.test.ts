@@ -122,3 +122,97 @@ describe("applySuggestion — note entière", () => {
     expect(aiQueue.aiSuggestions).toHaveLength(1);
   });
 });
+
+describe("applySuggestion — cas limites", () => {
+  beforeEach(() => {
+    resetAiQueue();
+    noteSession.selectedPath = "note.md";
+    noteSession.content = "foo bar foo";
+  });
+
+  it("refuse une sélection ambiguë (texte présent deux fois)", () => {
+    noteSession.content = "alpha beta alpha";
+    pushMockSuggestion({
+      id: "amb",
+      proposedText: "ALPHA beta alpha",
+      originalText: "alpha",
+      selection: { start: 6, end: 11, text: "alpha" },
+    });
+    const ok = applySuggestion(minimalDeps(), "amb");
+    expect(ok).toBe(false);
+    expect(noteSession.content).toBe("alpha beta alpha");
+  });
+
+  it("ignore une suggestion d'une autre note et la retire", () => {
+    pushMockSuggestion({
+      id: "other",
+      notePath: "autre.md",
+      proposedText: "x",
+      originalText: "foo bar foo",
+    });
+    const ok = applySuggestion(minimalDeps(), "other");
+    expect(ok).toBe(false);
+    expect(aiQueue.aiSuggestions).toHaveLength(0);
+  });
+
+  it("applique les tags quand le corps n'a pas changé", () => {
+    noteSession.content = "---\ntitle: x\n---\n\nCorps";
+    pushMockSuggestion({
+      id: "tags",
+      applyMode: "tags",
+      skillId: "tags",
+      proposedText: "tags: alpha, beta",
+      originalText: noteSession.content,
+    });
+    const ok = applySuggestion(minimalDeps(), "tags");
+    expect(ok).toBe(true);
+    expect(noteSession.content).toContain("tags:");
+    expect(noteSession.content).toContain("alpha");
+  });
+
+  it("refuse les tags si la note a changé", () => {
+    noteSession.content = "---\n---\n\nAvant";
+    pushMockSuggestion({
+      id: "tags2",
+      applyMode: "tags",
+      proposedText: "tags: a, b",
+      originalText: "Avant",
+    });
+    noteSession.content = "---\n---\n\nAprès";
+    const ok = applySuggestion(minimalDeps(), "tags2");
+    expect(ok).toBe(false);
+  });
+
+  it("append summarize en fin de note", () => {
+    noteSession.content = "# Doc\n\nCorps initial";
+    pushMockSuggestion({
+      id: "sum",
+      action: "summarize",
+      applyMode: "append",
+      proposedText: "Phrase de résumé.",
+      originalText: "",
+      label: "Résumé",
+    });
+    const ok = applySuggestion(minimalDeps(), "sum");
+    expect(ok).toBe(true);
+    expect(noteSession.content).toContain("Phrase de résumé");
+    expect(noteSession.content.indexOf("Corps initial")).toBeLessThan(
+      noteSession.content.indexOf("Phrase de résumé"),
+    );
+  });
+
+  it("append mode ajoute un bloc structuré", () => {
+    noteSession.content = "# Note\n\nDébut";
+    pushMockSuggestion({
+      id: "app",
+      action: "custom",
+      applyMode: "append",
+      proposedText: "## Sources\n\n- https://example.test",
+      originalText: "",
+    });
+    const ok = applySuggestion(minimalDeps(), "app");
+    expect(ok).toBe(true);
+    expect(noteSession.content).toContain("## Sources");
+    expect(noteSession.content).toContain("Début");
+  });
+});
