@@ -134,6 +134,10 @@ fn config_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "Impossible de trouver le dossier Documents".into())
 }
 
+pub(crate) fn app_data_dir() -> Result<PathBuf, String> {
+    config_dir()
+}
+
 pub fn config_path() -> Result<PathBuf, String> {
     Ok(config_dir()?.join("config.json"))
 }

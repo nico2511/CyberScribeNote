@@ -566,6 +566,11 @@
           {#if s.reason}
             <p class="mb-1.5 text-[10px] leading-snug text-text-muted italic">{s.reason}</p>
           {/if}
+          {#if s.sources?.length}
+            <p class="mb-1.5 text-[9px] leading-snug text-text-muted" title="Notes utilisées pour le contexte RAG">
+              Sources : {s.sources.join(" · ")}
+            </p>
+          {/if}
           {#if s.applyMode === "append" || s.action === "summarize"}
             <div class="mb-2 rounded-lg border border-accent-mint/40 bg-accent-mint/10 px-2 py-1.5">
               <p class="mb-1 text-[9px] font-semibold uppercase tracking-wide text-accent-mint">

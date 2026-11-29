@@ -1,21 +1,23 @@
 use crate::commands::vault::vault_root;
 use crate::fs_util::atomic_write;
+use crate::rag_chunking::chunk_markdown;
+use crate::rag_embed::{embed_text, embed_texts_batched};
+use crate::rag_hybrid::hybrid_search;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{OnceLock, RwLock};
 use std::time::SystemTime;
 
-const EMBED_MODEL: &str = "nomic-embed-text";
-const CHUNK_CHARS: usize = 700;
-const CHUNK_OVERLAP: usize = 80;
+pub(crate) const EMBED_MODEL_NAME: &str = "nomic-embed-text";
 const TOP_K: usize = 5;
-const INDEX_VERSION: u32 = 2;
+pub(crate) const INDEX_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,7 +68,7 @@ pub struct RagHit {
 
 #[derive(Debug, Clone)]
 struct CachedRagIndex {
-    index: RagIndex,
+    index: Arc<RagIndex>,
     index_path: String,
     vault_path: String,
     disk_mtime: u64,
@@ -74,7 +76,7 @@ struct CachedRagIndex {
 }
 
 static REINDEX_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
-static RAG_CACHE: OnceLock<Mutex<Option<CachedRagIndex>>> = OnceLock::new();
+static RAG_CACHE: OnceLock<RwLock<Option<CachedRagIndex>>> = OnceLock::new();
 
 #[cfg(test)]
 static DISK_READ_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -102,18 +104,19 @@ impl Drop for ReindexGuard {
 }
 
 pub(crate) fn rag_index_file_exists() -> bool {
-    match index_path() {
-        Ok(p) => p.exists(),
-        Err(_) => false,
+    match (index_path(), vault_root()) {
+        (Ok(p), _) if p.exists() => true,
+        (_, Ok(v)) => legacy_vault_index_path(&v).exists(),
+        _ => false,
     }
 }
 
-fn rag_cache() -> &'static Mutex<Option<CachedRagIndex>> {
-    RAG_CACHE.get_or_init(|| Mutex::new(None))
+fn rag_cache() -> &'static RwLock<Option<CachedRagIndex>> {
+    RAG_CACHE.get_or_init(|| RwLock::new(None))
 }
 
 fn invalidate_rag_cache() {
-    if let Ok(mut guard) = rag_cache().lock() {
+    if let Ok(mut guard) = rag_cache().write() {
         *guard = None;
     }
 }
@@ -130,9 +133,31 @@ fn index_file_fingerprint(path: &Path) -> Option<(u64, u64)> {
     Some((mtime, len))
 }
 
+fn vault_path_fingerprint(vault_path: &str) -> String {
+    format!("{:x}", Sha256::digest(vault_path.as_bytes()))
+}
+
+fn legacy_vault_index_path(vault: &Path) -> PathBuf {
+    vault.join(".rag").join("index.json")
+}
+
+/// Index hors vault : `Documents/CyberScribeNote/rag-index/<hash>/index.json`.
+pub(crate) fn index_path_for_vault(vault: &Path) -> Result<PathBuf, String> {
+    let vault_str = vault.to_string_lossy();
+    let hash = vault_path_fingerprint(&vault_str);
+    Ok(crate::commands::config::app_data_dir()?
+        .join("rag-index")
+        .join(hash)
+        .join("index.json"))
+}
+
 fn index_path() -> Result<PathBuf, String> {
-    let root = vault_root()?;
-    Ok(root.join(".rag").join("index.json"))
+    index_path_for_vault(&vault_root()?)
+}
+
+#[cfg(test)]
+pub(crate) fn index_path_for_vault_str(vault: &str) -> Result<PathBuf, String> {
+    index_path_for_vault(Path::new(vault))
 }
 
 fn content_hash(body: &str) -> String {
@@ -148,42 +173,7 @@ fn file_mtime_secs(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-async fn embed_text(client: &reqwest::Client, text: &str) -> Result<Vec<f32>, String> {
-    let host = crate::commands::config::host_url();
-    let response = client
-        .post(format!("{host}/api/embeddings"))
-        .json(&serde_json::json!({
-            "model": EMBED_MODEL,
-            "prompt": text,
-        }))
-        .send()
-        .await
-        .map_err(|e| format!("Ollama embeddings inaccessible : {e}"))?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!(
-            "Embeddings échoués ({status}). Tirez le modèle `{EMBED_MODEL}` dans Réglages. {body}"
-        ));
-    }
-
-    let json: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
-    let embedding = json
-        .get("embedding")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| "Réponse embeddings invalide".to_string())?
-        .iter()
-        .filter_map(|v| v.as_f64().map(|f| f as f32))
-        .collect::<Vec<_>>();
-
-    if embedding.is_empty() {
-        return Err("Embedding vide".into());
-    }
-    Ok(embedding)
-}
-
-fn cosine(a: &[f32], b: &[f32]) -> f32 {
+pub(crate) fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     if a.len() != b.len() || a.is_empty() {
         return 0.0;
     }
@@ -218,45 +208,6 @@ fn note_title(path: &str, content: &str) -> String {
 
 fn strip_frontmatter(content: &str) -> String {
     crate::frontmatter::strip_yaml_frontmatter(content)
-}
-
-fn chunk_text(text: &str) -> Vec<String> {
-    let cleaned = text.trim();
-    if cleaned.is_empty() {
-        return vec![];
-    }
-    let chars: Vec<char> = cleaned.chars().collect();
-    if chars.len() <= CHUNK_CHARS {
-        return vec![cleaned.to_string()];
-    }
-
-    let mut chunks = Vec::new();
-    let mut start = 0;
-    while start < chars.len() {
-        let mut end = (start + CHUNK_CHARS).min(chars.len());
-        if end < chars.len() {
-            let window_start = start + CHUNK_CHARS / 2;
-            if let Some(rel) = chars[window_start..end]
-                .iter()
-                .rposition(|c| c.is_whitespace())
-            {
-                end = window_start + rel + 1;
-            }
-        }
-        let piece: String = chars[start..end].iter().collect();
-        let piece = piece.trim();
-        if piece.len() > 40 {
-            chunks.push(piece.to_string());
-        }
-        if end >= chars.len() {
-            break;
-        }
-        start = end.saturating_sub(CHUNK_OVERLAP);
-        if start >= end {
-            start = end;
-        }
-    }
-    chunks
 }
 
 pub(crate) fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -314,9 +265,9 @@ pub(crate) fn remove_notes_with_prefix(index: &mut RagIndex, prefix: &str) -> us
 
 fn set_rag_cache(index: &RagIndex, path: &Path, vault_path: &str) {
     let (disk_mtime, disk_len) = index_file_fingerprint(path).unwrap_or((0, 0));
-    if let Ok(mut guard) = rag_cache().lock() {
+    if let Ok(mut guard) = rag_cache().write() {
         *guard = Some(CachedRagIndex {
-            index: index.clone(),
+            index: Arc::new(index.clone()),
             index_path: path.to_string_lossy().to_string(),
             vault_path: vault_path.to_string(),
             disk_mtime,
@@ -325,26 +276,34 @@ fn set_rag_cache(index: &RagIndex, path: &Path, vault_path: &str) {
     }
 }
 
-pub(crate) fn load_index_cached() -> Option<RagIndex> {
-    let path = index_path().ok()?;
-    let vault_path = vault_root().ok()?.to_string_lossy().to_string();
-    let path_str = path.to_string_lossy().to_string();
-
-    if !path.exists() {
-        invalidate_rag_cache();
-        return None;
+fn resolve_index_file(vault: &Path) -> Option<PathBuf> {
+    let primary = index_path_for_vault(vault).ok()?;
+    if primary.exists() {
+        return Some(primary);
     }
+    let legacy = legacy_vault_index_path(vault);
+    if legacy.exists() {
+        return Some(legacy);
+    }
+    None
+}
+
+pub(crate) fn load_index_arc() -> Option<Arc<RagIndex>> {
+    let vault = vault_root().ok()?;
+    let vault_path = vault.to_string_lossy().to_string();
+    let path = resolve_index_file(&vault)?;
+    let path_str = path.to_string_lossy().to_string();
 
     let (disk_mtime, disk_len) = index_file_fingerprint(&path)?;
 
-    if let Ok(guard) = rag_cache().lock() {
+    if let Ok(guard) = rag_cache().read() {
         if let Some(cached) = guard.as_ref() {
             if cached.index_path == path_str
                 && cached.vault_path == vault_path
                 && cached.disk_mtime == disk_mtime
                 && cached.disk_len == disk_len
             {
-                return Some(cached.index.clone());
+                return Some(Arc::clone(&cached.index));
             }
         }
     }
@@ -354,8 +313,28 @@ pub(crate) fn load_index_cached() -> Option<RagIndex> {
         invalidate_rag_cache();
         return None;
     }
+
+    if path == legacy_vault_index_path(&vault) {
+        let migrated = index_path_for_vault(&vault).ok();
+        if let Some(target) = migrated {
+            if let Err(e) = save_index_bytes(&target, &idx) {
+                eprintln!("RAG migration index hors vault : {e}");
+            }
+        }
+    }
+
     set_rag_cache(&idx, &path, &vault_path);
-    Some(idx)
+    Some(
+        rag_cache()
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|c| Arc::clone(&c.index)))
+            .unwrap_or_else(|| Arc::new(idx)),
+    )
+}
+
+pub(crate) fn load_index_cached() -> Option<RagIndex> {
+    load_index_arc().map(|arc| (*arc).clone())
 }
 
 #[cfg(test)]
@@ -366,14 +345,14 @@ pub(crate) fn load_index_at(path: &Path, vault_path: &str) -> Option<RagIndex> {
     }
     let (disk_mtime, disk_len) = index_file_fingerprint(path)?;
 
-    if let Ok(guard) = rag_cache().lock() {
+    if let Ok(guard) = rag_cache().read() {
         if let Some(cached) = guard.as_ref() {
             if cached.index_path == path_str
                 && cached.vault_path == vault_path
                 && cached.disk_mtime == disk_mtime
                 && cached.disk_len == disk_len
             {
-                return Some(cached.index.clone());
+                return Some((*cached.index).clone());
             }
         }
     }
@@ -422,7 +401,7 @@ pub(crate) fn save_partial_index_and_err(
     sorted.sort_by(|a, b| a.path.cmp(&b.path));
     let index = RagIndex {
         version: INDEX_VERSION,
-        model: EMBED_MODEL.into(),
+        model: EMBED_MODEL_NAME.into(),
         updated_at: chrono::Local::now().to_rfc3339(),
         vault_path: vault_str.to_string(),
         notes: sorted,
@@ -450,7 +429,7 @@ fn status_from_index(path: &Path, idx: Option<RagIndex>) -> RagStatus {
         }
         None => RagStatus {
             indexed: false,
-            model: EMBED_MODEL.into(),
+            model: EMBED_MODEL_NAME.into(),
             chunk_count: 0,
             note_count: 0,
             updated_at: None,
@@ -480,14 +459,22 @@ pub(crate) async fn build_note_entry(
     }
 
     let title = note_title(relative, &body);
-    let pieces = chunk_text(&body);
+    let pieces = chunk_markdown(&body);
     if pieces.is_empty() {
         return Ok(None);
     }
 
+    let prefixed: Vec<String> = pieces
+        .iter()
+        .map(|p| crate::rag_embed::prefix_for_embed(EMBED_MODEL_NAME, p, false))
+        .collect();
+    let embeddings = embed_texts_batched(client, EMBED_MODEL_NAME, &prefixed).await?;
+    if embeddings.len() != pieces.len() {
+        return Err("Embeddings batch incomplet".into());
+    }
+
     let mut chunks = Vec::new();
-    for piece in pieces {
-        let embedding = embed_text(client, &piece).await?;
+    for (piece, embedding) in pieces.into_iter().zip(embeddings) {
         chunks.push(RagChunk {
             text: piece,
             embedding,
@@ -505,7 +492,8 @@ pub(crate) async fn build_note_entry(
 
 #[tauri::command]
 pub fn rag_status() -> Result<RagStatus, String> {
-    let path = index_path()?;
+    let vault = vault_root()?;
+    let path = index_path_for_vault(&vault)?;
     Ok(status_from_index(&path, load_index_cached()))
 }
 
@@ -514,7 +502,7 @@ pub fn rag_remove_note(note_path: String) -> Result<RagStatus, String> {
     let _guard = ReindexGuard::try_acquire()?;
     let mut index = load_index_cached().unwrap_or(RagIndex {
         version: INDEX_VERSION,
-        model: EMBED_MODEL.into(),
+        model: EMBED_MODEL_NAME.into(),
         updated_at: String::new(),
         vault_path: vault_root()?.to_string_lossy().to_string(),
         notes: vec![],
@@ -544,7 +532,7 @@ pub async fn rag_reindex_note(note_path: String) -> Result<RagStatus, String> {
 
     let mut index = load_index_cached().unwrap_or(RagIndex {
         version: INDEX_VERSION,
-        model: EMBED_MODEL.into(),
+        model: EMBED_MODEL_NAME.into(),
         updated_at: String::new(),
         vault_path: root.to_string_lossy().to_string(),
         notes: vec![],
@@ -566,7 +554,7 @@ pub async fn rag_reindex_note(note_path: String) -> Result<RagStatus, String> {
 
     index.updated_at = chrono::Local::now().to_rfc3339();
     index.vault_path = root.to_string_lossy().to_string();
-    index.model = EMBED_MODEL.into();
+    index.model = EMBED_MODEL_NAME.into();
     save_index(&index)?;
     rag_status()
 }
@@ -584,11 +572,11 @@ pub async fn rag_reindex() -> Result<RagStatus, String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-    let _ = embed_text(&client, "ping cyberscribe rag").await?;
+    let _ = embed_text(&client, EMBED_MODEL_NAME, "ping cyberscribe rag", false).await?;
 
     let existing = load_index_cached().unwrap_or(RagIndex {
         version: INDEX_VERSION,
-        model: EMBED_MODEL.into(),
+        model: EMBED_MODEL_NAME.into(),
         updated_at: String::new(),
         vault_path: root.to_string_lossy().to_string(),
         notes: vec![],
@@ -625,7 +613,7 @@ pub async fn rag_reindex() -> Result<RagStatus, String> {
 
     let index = RagIndex {
         version: INDEX_VERSION,
-        model: EMBED_MODEL.into(),
+        model: EMBED_MODEL_NAME.into(),
         updated_at: chrono::Local::now().to_rfc3339(),
         vault_path: vault_str,
         notes,
@@ -645,7 +633,7 @@ pub async fn rag_query(
         return Ok(vec![]);
     }
 
-    let index = load_index_cached().ok_or_else(|| {
+    let index = load_index_arc().ok_or_else(|| {
         "Index RAG absent — lancez « Indexer le vault » dans Réglages.".to_string()
     })?;
     if index.notes.is_empty() {
@@ -656,36 +644,12 @@ pub async fn rag_query(
         .timeout(std::time::Duration::from_secs(60))
         .build()
         .map_err(|e| e.to_string())?;
-    let query_vec = embed_text(&client, q).await?;
+    let query_vec = embed_text(&client, EMBED_MODEL_NAME, q, true).await?;
 
     let exclude = exclude_path.unwrap_or_default();
     let k = top_k.unwrap_or(TOP_K).clamp(1, 12);
 
-    let mut scored: Vec<RagHit> = Vec::new();
-    for note in &index.notes {
-        if !exclude.is_empty() && note.path == exclude {
-            continue;
-        }
-        for chunk in &note.chunks {
-            let score = cosine(&query_vec, &chunk.embedding);
-            if score > 0.25 {
-                scored.push(RagHit {
-                    path: note.path.clone(),
-                    title: note.title.clone(),
-                    text: chunk.text.clone(),
-                    score,
-                });
-            }
-        }
-    }
-
-    scored.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    scored.truncate(k);
-    Ok(scored)
+    Ok(hybrid_search(q, &query_vec, &index, &exclude, k))
 }
 
 #[cfg(test)]
@@ -719,7 +683,7 @@ mod tests {
     fn sample_index(notes: Vec<RagNoteEntry>) -> RagIndex {
         RagIndex {
             version: INDEX_VERSION,
-            model: EMBED_MODEL.into(),
+            model: EMBED_MODEL_NAME.into(),
             updated_at: "2020-01-01T00:00:00".into(),
             vault_path: "/tmp/rag-test-vault".into(),
             notes,
@@ -785,7 +749,7 @@ mod tests {
             &path,
             &RagIndex {
                 version: INDEX_VERSION,
-                model: EMBED_MODEL.into(),
+                model: EMBED_MODEL_NAME.into(),
                 updated_at: "partial".into(),
                 vault_path: vault.into(),
                 notes: notes.clone(),
@@ -799,6 +763,24 @@ mod tests {
         assert_eq!(loaded.notes.len(), 2);
         assert!(loaded.notes.iter().any(|n| n.path == "ok1.md"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vault_index_path_is_stable_per_vault() {
+        let a = vault_path_fingerprint("/tmp/vault-a");
+        let b = vault_path_fingerprint("/tmp/vault-b");
+        assert_eq!(a, vault_path_fingerprint("/tmp/vault-a"));
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 64);
+    }
+
+    #[test]
+    fn markdown_chunking_used_for_notes() {
+        let body = "# Titre\n\n```\ncode block\n```\n\nParagraphe avec été.";
+        let chunks = chunk_markdown(body);
+        assert!(!chunks.is_empty());
+        assert!(chunks.iter().any(|c| c.contains("code block")));
+        assert!(chunks.iter().any(|c| c.contains("été")));
     }
 
     #[test]

@@ -1,6 +1,9 @@
 mod commands;
 mod frontmatter;
 mod fs_util;
+mod rag_chunking;
+mod rag_embed;
+mod rag_hybrid;
 mod net_util;
 mod note_disk;
 mod ollama_sanitize;
