@@ -152,6 +152,11 @@ export interface MarkitdownStatus {
   error?: string;
 }
 
+export interface ImportDocumentsResult {
+  created: string[];
+  warnings?: string[];
+}
+
 export interface VoiceTranscript {
   text: string;
 }

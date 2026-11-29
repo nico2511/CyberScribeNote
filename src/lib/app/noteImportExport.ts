@@ -3,7 +3,7 @@ import { invoke } from "$lib/tauri/api";
 import { notify } from "$lib/stores/notifications";
 import { refreshVault } from "$lib/stores/vaultStore.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
-import type { MarkitdownStatus } from "$lib/types";
+import type { ImportDocumentsResult, MarkitdownStatus } from "$lib/types";
 
 export type NoteIoDeps = {
   setStatus: (msg: string) => void;
@@ -119,18 +119,23 @@ export async function importDocumentsAsNotes(deps: NoteIoDeps): Promise<void> {
 
   deps.setStatus(`Conversion MarkItDown (${paths.length} fichier${paths.length > 1 ? "s" : ""})…`);
   try {
-    const created = await invoke<string[]>("import_documents", {
+    const result = await invoke<ImportDocumentsResult>("import_documents", {
       paths,
       parentPath: "",
     });
+    const created = result.created;
     await refreshVault();
-    const msg =
+    let msg =
       created.length === 1
         ? `Document importé : ${created[0]}`
         : `${created.length} documents importés en .md`;
+    if (result.warnings?.length) {
+      msg += `\n\nAvertissements :\n${result.warnings.join("\n")}`;
+    }
     deps.setStatus(msg);
+    const notifyKind = result.warnings?.length ? "info" : "success";
     notify({
-      kind: "success",
+      kind: notifyKind,
       title: "Import MarkItDown",
       message: msg,
       key: "import-doc",
