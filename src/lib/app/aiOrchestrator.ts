@@ -132,9 +132,9 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
     let result = "";
     const ctx = deps.noteContext.trim() || null;
     const wantsRag = action === "summarize";
-    const ragContext = wantsRag
+    const ragResult = wantsRag
       ? await fetchRagContext(targetText.slice(0, 800), pathAtStart)
-      : "";
+      : { context: "", sources: [] as string[] };
 
     if (!stillCurrent()) return;
 
@@ -145,7 +145,7 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
         content: targetText,
         model: deps.activeModel,
         noteContext: ctx,
-        ragContext: ragContext || null,
+        ragContext: ragResult.context || null,
       });
     } else if (action === "translate") {
       result = await invoke<string>("ollama_transform_note", {
@@ -234,6 +234,7 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
       notePath: pathAtStart ?? undefined,
       applyMode: isSummary ? "append" : "replace",
       reason: isSummary ? "Sera ajouté en fin de note (complément)" : undefined,
+      ...(ragResult.sources.length > 0 ? { sources: ragResult.sources } : {}),
       selection:
         isSummary || !sel ? undefined : { start: sel.start, end: sel.end, text: sel.text },
     });
@@ -357,10 +358,17 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
     }
 
     let ragContext: string | null = null;
+    let ragSources: string[] = [];
+    const ragSourcesExtra = () =>
+      ragSources.length > 0 ? { sources: ragSources as string[] } : {};
     if (skill.wantsRag) {
-      const rag = await fetchRagContext(targetText.slice(0, 800) || otherTitles.join(" "), pathAtStart);
+      const rag = await fetchRagContext(
+        targetText.slice(0, 800) || otherTitles.join(" "),
+        pathAtStart,
+      );
       if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
-      const ragPacked = formatRelatedAppendix(rag).trim();
+      ragSources = rag.sources;
+      const ragPacked = formatRelatedAppendix(rag.context).trim();
       if (skill.id === "related" && !ragPacked) {
         deps.setStatus(skill.emptyMessage);
         return;
@@ -412,6 +420,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         notePath: pathAtStart,
         applyMode: "replace",
         reason: `Titre proposé : ${title}`,
+        ...ragSourcesExtra(),
       });
       deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
       return;
@@ -439,6 +448,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
           applyMode: "replace",
           reason: skill.hint,
           selection: { start: sel.start, end: sel.end, text: sel.text },
+          ...ragSourcesExtra(),
         });
         deps.setStatus(`${skill.label} prêt — la sélection sera remplacée.`);
         return;
@@ -469,6 +479,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         notePath: pathAtStart,
         applyMode: appending ? "append" : "replace",
         reason: skill.hint,
+        ...ragSourcesExtra(),
       });
       deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
       return;
@@ -494,6 +505,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         notePath: pathAtStart,
         applyMode: "append",
         reason: skill.hint,
+        ...ragSourcesExtra(),
       });
       deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
       return;
@@ -522,6 +534,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         notePath: pathAtStart,
         applyMode: "append",
         reason: skill.hint,
+        ...ragSourcesExtra(),
       });
       deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
       return;
@@ -544,6 +557,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         notePath: pathAtStart,
         applyMode: "tags",
         reason: `Tags proposés : ${tags.join(", ")}`,
+        ...ragSourcesExtra(),
       });
       deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
       return;
@@ -568,6 +582,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         notePath: pathAtStart,
         applyMode: mode,
         reason: skill.hint,
+        ...ragSourcesExtra(),
       });
       deps.setStatus(
         `${skill.label} prêt — ${mode === "append" ? "sera ajouté en fin" : "remplacera le lien seul"}.`,
@@ -606,6 +621,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
       notePath: pathAtStart,
       applyMode: skill.applyMode,
       reason: skill.hint,
+      ...ragSourcesExtra(),
     });
     deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
   } catch (e) {
@@ -680,6 +696,9 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
     deps.setStatus(`Prompt custom (${scope}) — en cours…`);
 
     const wantsRag = instructionWantsVaultContext(trimmedInstruction);
+    const ragForPrompt = wantsRag
+      ? await fetchRagContext(targetText.slice(0, 800), pathAtStart)
+      : { context: "", sources: [] as string[] };
     beginOllamaStream(requestId);
     const packed = packContentForAi(targetText);
     if (packed.truncated) {
@@ -696,9 +715,7 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
       content: packed.text,
       model: deps.activeModel,
       noteContext: deps.noteContext.trim() || null,
-      ragContext: wantsRag
-        ? (await fetchRagContext(targetText.slice(0, 800), pathAtStart)) || null
-        : null,
+      ragContext: ragForPrompt.context || null,
       mode: instructionSkillMode(trimmedInstruction),
     });
 
@@ -728,6 +745,7 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
       source: "manual",
       notePath: pathAtStart,
       reason: trimmedInstruction,
+      ...(ragForPrompt.sources.length > 0 ? { sources: ragForPrompt.sources } : {}),
       selection: sel ? { start: sel.start, end: sel.end, text: sel.text } : undefined,
     });
     deps.setStatus("Suggestion custom prête — appliquez ou ignorez.");

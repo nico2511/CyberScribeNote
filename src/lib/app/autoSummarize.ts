@@ -51,14 +51,14 @@ export async function maybeAutoSummarize(
 
   try {
     deps.setStatus("Résumé automatique en cours…");
-    const ragContext = await fetchRagContext(text.slice(0, 800), path);
+    const rag = await fetchRagContext(text.slice(0, 800), path);
     if (!stillCurrentAiRequest(epoch, path)) return;
 
     const result = await invoke<string>("ollama_summarize_note", {
       content: text,
       model: deps.activeModel,
       noteContext: parseNoteContext(body).trim() || null,
-      ragContext: ragContext || null,
+      ragContext: rag.context || null,
     });
     if (!stillCurrentAiRequest(epoch, path)) return;
 
@@ -82,6 +82,7 @@ export async function maybeAutoSummarize(
       notePath: path,
       source: "proactive",
       applyMode: "append",
+      ...(rag.sources.length > 0 ? { sources: rag.sources } : {}),
       reason: "Inactivité d'édition — complément, pas un remplacement",
     };
     aiQueue.aiSuggestions = [

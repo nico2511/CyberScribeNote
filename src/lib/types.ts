@@ -118,6 +118,8 @@ export interface AiSuggestion {
   applyMode?: "replace" | "append" | "tags";
   /** Skill de conception si la suggestion vient du catalogue, pas d'un prompt libre. */
   skillId?: string;
+  /** Titres ou chemins des notes citées via RAG pour cette proposition. */
+  sources?: string[];
   selection?: { start: number; end: number; text: string };
 }
 

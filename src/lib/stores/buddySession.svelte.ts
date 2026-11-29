@@ -106,7 +106,7 @@ export function scheduleBuddyRelatedCheck(): void {
     try {
       const rag = await fetchRagContext(body.slice(0, 800), path);
       if (noteSession.selectedPath !== path) return;
-      const next = rag.length > 80;
+      const next = rag.context.length > 80;
       if (next !== buddySession.hasRelated) {
         buddySession.hasRelated = next;
         refreshBuddyTip();
