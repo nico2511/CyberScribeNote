@@ -34,7 +34,7 @@ export async function deleteVaultPath(path: string, deps: VaultUiDeps): Promise<
   if (isNote) {
     if (
       !confirm(
-        `Supprimer « ${label} » ?\n\nSi un fichier .txt / .text jumeau existe encore, il sera aussi supprimé.`,
+        `Mettre « ${label} » à la corbeille ?\n\nLa note quittera le vault ; l'historique des versions reste dans le vault. Si un fichier .txt / .text jumeau existe encore, il sera aussi supprimé.`,
       )
     ) {
       return;
@@ -45,7 +45,9 @@ export async function deleteVaultPath(path: string, deps: VaultUiDeps): Promise<
   try {
     const result = await deleteVaultItem(path);
     deps.setStatus(
-      result.isNote ? `Note « ${result.label} » supprimée` : `Dossier « ${result.label} » supprimé`,
+      result.isNote
+        ? `Note « ${result.label} » mise à la corbeille`
+        : `Dossier « ${result.label} » supprimé`,
     );
   } catch (e) {
     deps.setStatus(String(e));
