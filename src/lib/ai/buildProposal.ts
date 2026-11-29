@@ -15,6 +15,7 @@ export function buildAiProposal(
   original: string,
   aiRaw: string,
   instruction?: string,
+  options?: { backendSanitized?: boolean },
 ): string | null {
   if (action === "correct") {
     const fromAi = finalizeCorrection(original, aiRaw);
@@ -30,7 +31,10 @@ export function buildAiProposal(
     return null;
   }
 
-  let cleaned = sanitizeAiOutput(aiRaw, action);
+  const backendSanitized =
+    options?.backendSanitized ??
+    (action === "reformulate" || action === "translate" || action === "custom");
+  let cleaned = sanitizeAiOutput(aiRaw, action, { backendSanitized });
   if (action === "custom") {
     cleaned = repairMarkdownProposal(cleaned);
   }

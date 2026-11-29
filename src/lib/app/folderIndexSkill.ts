@@ -11,7 +11,7 @@ import {
 import { parentPath } from "$lib/vault/tree";
 import { refreshVault } from "$lib/stores/vaultStore.svelte";
 import { loadNote } from "$lib/stores/noteSession.svelte";
-import { aiQueue } from "$lib/stores/aiQueue.svelte";
+import { beginAiRequest, endAiRequest } from "$lib/stores/aiQueue.svelte";
 import type { AiOrchestratorDeps } from "$lib/app/aiOrchestrator";
 import type { VaultEntry } from "$lib/types";
 
@@ -62,7 +62,7 @@ export async function runFolderIndexSkill(deps: AiOrchestratorDeps): Promise<voi
   }
 
   const targetPath = sommairePathForFolder(folderPath);
-  aiQueue.aiLoading = true;
+  beginAiRequest();
   deps.setStatus("Indexation du dossier — rédaction…");
   try {
     const result = await invoke<string>("ollama_custom_prompt", {
@@ -73,7 +73,7 @@ export async function runFolderIndexSkill(deps: AiOrchestratorDeps): Promise<voi
       ragContext: null,
       mode: skill.llmMode,
     });
-    const markdown = sanitizeAiOutput(result, "custom").trim();
+    const markdown = sanitizeAiOutput(result, "custom", { backendSanitized: true }).trim();
     if (!sommaireMentionsInventory(markdown, inventory)) {
       deps.setStatus("L'IA a dérivé — sommaire non enregistré.");
       return;
@@ -87,6 +87,6 @@ export async function runFolderIndexSkill(deps: AiOrchestratorDeps): Promise<voi
   } catch (e) {
     deps.setStatus(`Erreur IA : ${e}`);
   } finally {
-    aiQueue.aiLoading = false;
+    endAiRequest();
   }
 }

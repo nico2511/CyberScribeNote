@@ -131,7 +131,7 @@ export async function processProactiveSpan(
           deps.proactiveStatus.value = "";
           return;
         }
-        const proposed = sanitizeAiOutput(result.proposed, "correct");
+        const proposed = sanitizeAiOutput(result.proposed, "correct", { backendSanitized: true });
         if (
           proposed.trim() &&
           hasMeaningfulDiff(span.text, proposed) &&
