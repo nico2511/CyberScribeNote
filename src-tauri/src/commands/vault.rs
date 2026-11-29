@@ -342,10 +342,16 @@ pub fn set_vault_path(app: tauri::AppHandle, path: Option<String>) -> Result<Str
     Ok(root.to_string_lossy().to_string())
 }
 
-#[tauri::command]
-pub fn list_vault() -> Result<Vec<VaultEntry>, String> {
+fn list_vault_sync() -> Result<Vec<VaultEntry>, String> {
     let root = ensure_vault()?;
     read_dir_recursive(&root, &root)
+}
+
+#[tauri::command]
+pub async fn list_vault() -> Result<Vec<VaultEntry>, String> {
+    tauri::async_runtime::spawn_blocking(list_vault_sync)
+        .await
+        .map_err(|e| format!("Liste du vault interrompue : {e}"))?
 }
 
 #[tauri::command]
@@ -450,9 +456,13 @@ fn txt_body_to_markdown(stem: &str, body: &str) -> String {
 /// Parcourt le vault : chaque .txt/.text sans .md jumeau → note .md (copie, sans supprimer le .txt).
 /// Si un .md jumeau existe déjà, il n'est pas écrasé et le .txt est conservé.
 #[tauri::command]
-pub fn sync_txt_notes() -> Result<Vec<String>, String> {
-    let root = ensure_vault()?;
-    sync_txt_notes_in_dir(&root)
+pub async fn sync_txt_notes() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let root = ensure_vault()?;
+        sync_txt_notes_in_dir(&root)
+    })
+    .await
+    .map_err(|e| format!("Synchronisation TXT interrompue : {e}"))?
 }
 
 #[tauri::command]
@@ -494,8 +504,7 @@ pub fn create_note(parent_path: String, name: String) -> Result<String, String> 
 }
 
 /// Importe des fichiers .txt (ex. export Nextcloud) vers des notes .md du vault.
-#[tauri::command]
-pub fn import_text_files(paths: Vec<String>, parent_path: String) -> Result<Vec<String>, String> {
+fn import_text_files_sync(paths: Vec<String>, parent_path: String) -> Result<Vec<String>, String> {
     let root = ensure_vault()?;
     let parent = if parent_path.trim().is_empty() {
         root.clone()
@@ -564,6 +573,16 @@ pub fn import_text_files(paths: Vec<String>, parent_path: String) -> Result<Vec<
         return Err("Aucun fichier .txt / .md importé.".into());
     }
     Ok(created)
+}
+
+#[tauri::command]
+pub async fn import_text_files(
+    paths: Vec<String>,
+    parent_path: String,
+) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || import_text_files_sync(paths, parent_path))
+        .await
+        .map_err(|e| format!("Import texte interrompu : {e}"))?
 }
 
 #[tauri::command]
@@ -788,16 +807,19 @@ pub fn rename_note(relative_path: String, new_name: String) -> Result<String, St
 }
 
 #[tauri::command]
-pub fn export_note(relative_path: String, destination: String) -> Result<(), String> {
-    require_md_extension(&relative_path)?;
-    let source = resolve_path(&relative_path)?;
-    let dest = validate_export_destination(&destination)?;
-    fs::copy(&source, &dest).map_err(|e| e.to_string())?;
-    Ok(())
+pub async fn export_note(relative_path: String, destination: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        require_md_extension(&relative_path)?;
+        let source = resolve_path(&relative_path)?;
+        let dest = validate_export_destination(&destination)?;
+        fs::copy(&source, &dest).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Export interrompu : {e}"))?
 }
 
-#[tauri::command]
-pub fn import_image(
+fn import_image_sync(
     source_path: String,
     note_path: Option<String>,
     use_global_media: Option<bool>,
@@ -824,6 +846,19 @@ pub fn import_image(
         note_path.as_deref(),
         use_global_media.unwrap_or(false),
     )
+}
+
+#[tauri::command]
+pub async fn import_image(
+    source_path: String,
+    note_path: Option<String>,
+    use_global_media: Option<bool>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        import_image_sync(source_path, note_path, use_global_media)
+    })
+    .await
+    .map_err(|e| format!("Import image interrompu : {e}"))?
 }
 
 #[tauri::command]
@@ -939,16 +974,20 @@ fn search_in_dir(dir: &Path, root: &Path, query: &str, results: &mut Vec<SearchR
 }
 
 #[tauri::command]
-pub fn search_vault(query: String) -> Result<Vec<SearchResult>, String> {
-    if query.trim().is_empty() {
-        return Ok(vec![]);
-    }
+pub async fn search_vault(query: String) -> Result<Vec<SearchResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if query.trim().is_empty() {
+            return Ok(vec![]);
+        }
 
-    let root = ensure_vault()?;
-    let mut results = Vec::new();
-    search_in_dir(&root, &root, query.trim(), &mut results);
-    results.truncate(20);
-    Ok(results)
+        let root = ensure_vault()?;
+        let mut results = Vec::new();
+        search_in_dir(&root, &root, query.trim(), &mut results);
+        results.truncate(20);
+        Ok(results)
+    })
+    .await
+    .map_err(|e| format!("Recherche interrompue : {e}"))?
 }
 
 /// Logique de conversion TXT → MD testable sans vault système (répertoire passé en argument).
