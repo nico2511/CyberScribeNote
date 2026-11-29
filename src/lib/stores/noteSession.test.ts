@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { resetInvokeImpl, setInvokeImpl } from "$lib/tauri/api";
+import * as notifications from "$lib/stores/notifications";
 import {
   noteSession,
   noteContentChange,
+  flushPendingNoteSave,
+  persistNote,
   resetNoteSession,
   scheduleNoteAutoSave,
 } from "./noteSession.svelte";
@@ -35,6 +38,59 @@ describe("noteSession", () => {
     scheduleNoteAutoSave(onSave, 100);
     vi.advanceTimersByTime(150);
     expect(onSave).toHaveBeenCalledOnce();
+  });
+
+  it("persistNote surfaces write failures and keeps dirty state", async () => {
+    const notifySpy = vi.spyOn(notifications, "notify").mockReturnValue("toast-1");
+    setInvokeImpl(
+      (async (cmd) => {
+        if (cmd === "write_note") throw new Error("disque plein");
+        throw new Error(cmd);
+      }) as typeof tauriInvoke,
+    );
+    noteSession.selectedPath = "a.md";
+    noteSession.content = "contenu";
+    noteSession.savedContent = "";
+    noteSession.dirty = true;
+
+    await expect(persistNote("a.md", noteSession.content)).rejects.toThrow("disque plein");
+    expect(noteSession.saveFailed).toBe(true);
+    expect(noteSession.dirty).toBe(true);
+    expect(noteSession.savedContent).toBe("");
+    expect(notifySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "error",
+        key: "note-save-error",
+      }),
+    );
+    notifySpy.mockRestore();
+  });
+
+  it("flushPendingNoteSave cancels debounce and persists immediately", async () => {
+    let wrote = "";
+    setInvokeImpl(
+      (async (cmd, args) => {
+        if (cmd === "write_note") {
+          wrote = (args as { content: string }).content;
+          return undefined;
+        }
+        throw new Error(cmd);
+      }) as typeof tauriInvoke,
+    );
+    noteSession.selectedPath = "note.md";
+    noteSession.content = "à sauver";
+    noteSession.savedContent = "ancien";
+    noteSession.dirty = true;
+
+    scheduleNoteAutoSave(() => {
+      throw new Error("autosave ne doit pas courir après flush");
+    }, 5000);
+
+    await flushPendingNoteSave();
+    expect(wrote).toContain("à sauver");
+    expect(noteSession.dirty).toBe(false);
+    expect(noteSession.saveFailed).toBe(false);
+    vi.advanceTimersByTime(6000);
   });
 
   it("loadNote invokes read_note and sets content", async () => {

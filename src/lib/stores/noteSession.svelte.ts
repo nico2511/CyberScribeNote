@@ -1,6 +1,7 @@
 import { invoke } from "$lib/tauri/api";
 import { ensureVisibleContextBlock, touchUpdatedDate } from "$lib/note/frontmatter";
 import { repairCorruptedWikilinkMarkdown } from "$lib/markdown/bridge";
+import { notify } from "$lib/stores/notifications";
 
 export const noteSession = $state({
   selectedPath: null as string | null,
@@ -8,11 +9,17 @@ export const noteSession = $state({
   savedContent: "",
   dirty: false,
   saving: false,
+  saveFailed: false,
   aiEpoch: 0,
   noteOpenedAt: 0,
 });
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function saveErrorMessage(err: unknown): string {
+  if (err instanceof Error && err.message.trim()) return err.message;
+  return "Impossible d'enregistrer la note sur le disque.";
+}
 
 export async function persistNote(path: string, body: string): Promise<void> {
   noteSession.saving = true;
@@ -22,9 +29,20 @@ export async function persistNote(path: string, body: string): Promise<void> {
     await invoke("write_note", { relativePath: path, content: stamped });
     noteSession.savedContent = stamped;
     noteSession.dirty = false;
+    noteSession.saveFailed = false;
     if (noteSession.selectedPath === path && stamped !== noteSession.content) {
       noteSession.content = stamped;
     }
+  } catch (err) {
+    noteSession.saveFailed = true;
+    noteSession.dirty = true;
+    notify({
+      kind: "error",
+      title: "Échec de la sauvegarde",
+      message: saveErrorMessage(err),
+      key: "note-save-error",
+    });
+    throw err;
   } finally {
     noteSession.saving = false;
   }
@@ -58,12 +76,27 @@ export async function loadNote(
   await hooks?.onLoaded?.();
 }
 
+export function cancelScheduledNoteSave(): void {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+}
+
 export function scheduleNoteAutoSave(onSave: () => void, delayMs = 1200): void {
   if (!noteSession.selectedPath) return;
-  if (saveTimer) clearTimeout(saveTimer);
+  cancelScheduledNoteSave();
   saveTimer = setTimeout(() => {
     if (noteSession.dirty && noteSession.selectedPath) onSave();
   }, delayMs);
+}
+
+/** Annule l'autosave en attente et écrit immédiatement si la note est modifiée. */
+export async function flushPendingNoteSave(): Promise<void> {
+  cancelScheduledNoteSave();
+  const path = noteSession.selectedPath;
+  if (!path || !noteSession.dirty) return;
+  await persistNote(path, noteSession.content);
 }
 
 export function noteContentChange(value: string, onDirty: () => void): void {
@@ -91,4 +124,5 @@ export function resetNoteSession(): void {
   noteSession.savedContent = "";
   noteSession.dirty = false;
   noteSession.saving = false;
+  noteSession.saveFailed = false;
 }

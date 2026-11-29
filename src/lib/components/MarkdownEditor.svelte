@@ -35,6 +35,7 @@
     vaultPath: string;
     dirty: boolean;
     saving: boolean;
+    saveFailed?: boolean;
     ollamaAvailable: boolean;
     aiLoading: boolean;
     onChange: (value: string) => void;
@@ -73,6 +74,7 @@
     vaultPath,
     dirty,
     saving,
+    saveFailed = false,
     ollamaAvailable,
     aiLoading,
     onChange,
@@ -872,6 +874,8 @@
       <p class="text-xs text-text-muted">
         {#if saving}
           Sauvegarde…
+        {:else if saveFailed}
+          Échec de la sauvegarde — modifications non enregistrées
         {:else if dirty}
           Modifications non sauvegardées
         {:else}
