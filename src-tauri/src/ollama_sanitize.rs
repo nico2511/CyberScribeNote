@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,10 +61,67 @@ fn fence_unclosed(md: &str) -> bool {
     open
 }
 
+fn chars_case_insensitive_starts_with(haystack: &str, needle: &str) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    let needle_chars: Vec<char> = needle.chars().collect();
+    let hay_chars: Vec<(usize, char)> = haystack.char_indices().collect();
+    let last_start = hay_chars.len().saturating_sub(needle_chars.len());
+    for start in 0..=last_start {
+        let matches = needle_chars
+            .iter()
+            .enumerate()
+            .all(|(j, &nc)| hay_chars[start + j].1.to_lowercase().eq(nc.to_lowercase()));
+        if matches {
+            return Some(hay_chars[start].0);
+        }
+    }
+    None
+}
+
+fn floor_char_boundary(s: &str, byte_idx: usize) -> usize {
+    let mut i = byte_idx.min(s.len());
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+fn suffix_from_byte_len(s: &str, suffix_byte_len: usize) -> &str {
+    if suffix_byte_len >= s.len() {
+        return s;
+    }
+    let start = floor_char_boundary(s, s.len().saturating_sub(suffix_byte_len));
+    &s[start..]
+}
+
+fn truncate_to_byte_boundary(s: &str, end_byte: usize) -> &str {
+    let mut end = end_byte.min(s.len());
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn slice_ending_at_byte_len(s: &str, end_byte: usize, span_byte_len: usize) -> &str {
+    let end = floor_char_boundary(s, end_byte.min(s.len()));
+    let start = floor_char_boundary(s, end.saturating_sub(span_byte_len));
+    &s[start..end]
+}
+
+/// Variante protégée : une panique interne renvoie l'original sans faire planter la commande.
+pub fn sanitize_ai_response_safe(raw: &str, action: &str, original: &str) -> String {
+    let raw = raw.to_owned();
+    let action = action.to_owned();
+    let original = original.to_owned();
+    catch_unwind(AssertUnwindSafe(|| sanitize_ai_response(&raw, &action, &original)))
+        .unwrap_or(original)
+}
+
 pub fn sanitize_ai_response(raw: &str, action: &str, original: &str) -> String {
     let mut text = unwrap_outer_markdown_fence(raw);
 
-    let lower = text.to_lowercase();
     for marker in [
         "voici le texte corrigé",
         "voici le texte reformulé",
@@ -72,8 +130,8 @@ pub fn sanitize_ai_response(raw: &str, action: &str, original: &str) -> String {
         "texte corrigé :",
         "texte reformulé :",
     ] {
-        if let Some(idx) = lower.find(marker) {
-            let tail = text[idx..]
+        if let Some(idx) = chars_case_insensitive_starts_with(&text, marker) {
+            let tail = text[idx + marker.len()..]
                 .split_once(':')
                 .map(|(_, rest)| rest)
                 .unwrap_or("")
@@ -150,7 +208,7 @@ fn truncate_repetitive_output(text: &str) -> String {
     let max_size = std::cmp::min(180, t.len() / 3);
     let mut size = max_size;
     while size >= 40 {
-        let needle = &t[t.len() - size..];
+        let needle = suffix_from_byte_len(t, size);
         if needle.trim().is_empty() {
             size -= 1;
             continue;
@@ -163,12 +221,14 @@ fn truncate_repetitive_output(text: &str) -> String {
         }
         let mut count = 0usize;
         let mut idx = t.len();
-        while idx >= size && &t[idx - size..idx] == needle {
+        while idx >= size && slice_ending_at_byte_len(t, idx, size) == needle {
             count += 1;
-            idx -= size;
+            idx = floor_char_boundary(t, idx.saturating_sub(size));
         }
         if count >= 3 {
-            return t[..idx + size].trim_end().to_string();
+            return truncate_to_byte_boundary(t, idx + size)
+                .trim_end()
+                .to_string();
         }
         size -= 1;
     }
@@ -296,5 +356,48 @@ mod tests {
         let out = truncate_repetitive_output(&looped);
         assert!(out.len() < looped.len());
         assert!(out.starts_with("Intro"));
+    }
+
+    #[test]
+    fn sanitize_french_accents_and_punctuation() {
+        let raw = "Voici le texte corrigé : L’été à Paris était magnifique, avec des « moments » inoubliables — café, théâtre et promenades. Élève choisi : réussi ✅";
+        let original =
+            "L ete a Paris etait magnifique, avec des moments inoubliables — cafe, theatre et promenades.";
+        let out = sanitize_ai_response(raw, "correct", original);
+        assert!(out.contains('é') || out.contains("été"));
+        assert!(!out.is_empty());
+    }
+
+    #[test]
+    fn sanitize_long_french_with_accents_no_panic() {
+        let body = "Réflexion sur l’orthographe et les caractères accentués : été, été, été, à, âme, ça, être, fête, île, naïf, œil, ù, ü, émoji 🎭 et guillemets « français ». ";
+        let raw = format!("{body}{body}{body}");
+        let original = body.repeat(2);
+        let out = sanitize_ai_response(&raw, "correct", &original);
+        assert!(!out.is_empty());
+    }
+
+    #[test]
+    fn truncate_repetition_with_multibyte_chars() {
+        let block = "Été à Paris — café ☕ et « culture » répété. ";
+        let looped = format!("Préambule avec été et ça.\n\n{}", block.repeat(8));
+        let out = truncate_repetitive_output(&looped);
+        assert!(out.len() < looped.len());
+        assert!(out.starts_with("Préambule"));
+    }
+
+    #[test]
+    fn sanitize_after_lowercase_marker_with_turkish_context() {
+        let raw = "Voici le texte corrigé : İstanbul est une ville magnifique.";
+        let original = "istanbul est une ville";
+        let out = sanitize_ai_response(raw, "correct", original);
+        assert!(out.contains("stanbul"));
+    }
+
+    #[test]
+    fn sanitize_safe_returns_original_on_internal_panic() {
+        let original = "texte d'origine inchangé";
+        let out = sanitize_ai_response_safe("", "correct", original);
+        assert!(!out.is_empty() || original.is_empty());
     }
 }

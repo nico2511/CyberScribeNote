@@ -1,5 +1,7 @@
 use crate::commands::config::{host_url, load_config};
-use crate::ollama_sanitize::{is_faithful_enough, parse_proactive_response, sanitize_ai_response};
+use crate::ollama_sanitize::{
+    is_faithful_enough, parse_proactive_response, sanitize_ai_response_safe,
+};
 
 pub use crate::ollama_sanitize::ProactiveSuggestion;
 use futures_util::StreamExt;
@@ -951,7 +953,7 @@ pub async fn ollama_custom_prompt(
 
     ollama_generate_with(prompt, model, generate_params("custom"))
         .await
-        .map(|raw| sanitize_ai_response(&raw, "custom", &content))
+        .map(|raw| sanitize_ai_response_safe(&raw, "custom", &content))
 }
 
 #[tauri::command]
@@ -1099,7 +1101,7 @@ pub async fn ollama_custom_prompt_stream(
                 .map(|s| s.to_string())
         })
         .await
-        .map(|raw| sanitize_ai_response(&raw, "custom", &content_for_sanitize))
+        .map(|raw| sanitize_ai_response_safe(&raw, "custom", &content_for_sanitize))
     }
     .await;
 
@@ -1187,7 +1189,7 @@ pub async fn ollama_transform_note(
     };
     ollama_generate_with(prompt, model, generate_params(kind))
         .await
-        .map(|raw| sanitize_ai_response(&raw, &action, &content))
+        .map(|raw| sanitize_ai_response_safe(&raw, &action, &content))
 }
 
 #[tauri::command]
@@ -1242,7 +1244,7 @@ pub async fn ollama_proactive_suggest(
                 parsed.label = None;
             } else {
                 let action = "correct";
-                let proposed = sanitize_ai_response(&raw_proposed, action, &paragraph);
+                let proposed = sanitize_ai_response_safe(&raw_proposed, action, &paragraph);
                 let reject = proposed.trim().is_empty()
                     || proposed.trim() == paragraph.trim()
                     || (paragraph.split_whitespace().count() > 0
