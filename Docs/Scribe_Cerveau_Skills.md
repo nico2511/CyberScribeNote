@@ -12,7 +12,7 @@ Chaque skill du catalogue TypeScript porte un `theme`. Le `group` (`shape` | `wr
 
 ## Catalogue ≠ menu
 
-Le catalogue (`NOTE_SKILLS`, 19 skills) reste complet pour le routeur, la voix, Enchaîner et les tips Scribe.
+Le catalogue (`NOTE_SKILLS`, 19 skills) reste complet pour le routeur, la voix, Enchaîner et les tips Scribe. Chaque skill porte un `llmMode` (`transform`, `derive`, `format`, `generate`) qui oriente le prompt Ollama envoyé via `/api/chat` (contenu utilisateur dans `<note>`, contexte RAG optionnel dans `<contexte_rag>`).
 
 Le panneau « Skills rapides » n’affiche que les skills `inMenu` (neuf) : Structurer, Sommaire, Template, Lien, Points clés, Brief, Tags, Liées, [[Liens]]. Une ligne sous les boutons : les autres passent par le prompt ou Enchaîner.
 
@@ -96,7 +96,7 @@ Même `SkillId`, mêmes thèmes, même plan. v1 ne lit pas encore ces fichiers.
 
 1. Le **routeur** reste **déterministe** (`source: "rules"`). Ce n’est pas une skill : il choisit le plan, il ne rédige pas, il ne contacte pas Ollama.
 2. Crochet optionnel `classify` (synchrone). S’il lance, renvoie `null`, ou une confiance plus basse, le plan règles reste.
-3. **Chaque skill du catalogue passe par Ollama** pour rédiger (`needsLlm: true`, `ollama_custom_prompt`). Indexer un dossier et les notes liées peuvent encore lire le vault ou le RAG en local, uniquement pour *collecter* le contexte injecté dans le prompt.
+3. **Chaque skill du catalogue passe par Ollama** pour rédiger (`needsLlm: true`, appel IPC puis `/api/chat` côté Rust). Indexer un dossier et les notes liées peuvent encore lire le vault ou le RAG en local, uniquement pour *collecter* le contexte injecté dans le prompt.
 4. Si Ollama est coupé : `ensureOllamaRunning`, puis les réglages. Aucune skill n’écrit une suggestion « comme l’IA » avec un filet local. L’échec est explicite, en français.
 5. Scribe propose encore un tip sans routeur texte : note vide, fence ouverte, lien seul, ou note longue sans brief ni tags (plan d’analyse). Le tip n’écrit rien.
 

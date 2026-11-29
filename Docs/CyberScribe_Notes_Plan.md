@@ -190,3 +190,9 @@ cyberscribe-notes/
 Local • Privé • Vocal • Minimaliste • Doux pour les yeux • Pixel avec élégance
 
 Document généré le 1er septembre 2026 · mis à jour le 11 septembre 2026 (état v0.5.4).
+
+---
+
+## Annexe — pointeurs v0.6.0 (archive inchangée au-dessus)
+
+Le README à la racine décrit l’état courant. Depuis v0.6 : pipeline Ollama unifié sur `/api/chat` ; RAG v3 (index hors vault `rag-index/<sha256>/index.json`, chunking par titres, recherche hybride BM25+vecteur/RRF) ; 19 skills avec aperçu systématique avant application ; zip release Windows = app + MarkItDown uniquement (sidecar vocal séparé).
