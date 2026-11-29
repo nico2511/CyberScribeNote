@@ -73,7 +73,7 @@ pub fn sanitize_ai_response(raw: &str, action: &str, original: &str) -> String {
         "texte reformulé :",
     ] {
         if let Some(idx) = lower.find(marker) {
-            let tail = text[idx..].splitn(2, ':').nth(1).unwrap_or("").trim();
+            let tail = text[idx..].split_once(':').map(|(_, rest)| rest).unwrap_or("").trim();
             if tail.len() > 8 {
                 text = tail.to_string();
                 break;

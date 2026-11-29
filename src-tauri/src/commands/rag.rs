@@ -251,7 +251,7 @@ fn chunk_text(text: &str) -> Vec<String> {
     chunks
 }
 
-fn collect_markdown_files(dir: &Path, root: &Path, out: &mut Vec<PathBuf>) {
+fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -262,7 +262,7 @@ fn collect_markdown_files(dir: &Path, root: &Path, out: &mut Vec<PathBuf>) {
             continue;
         }
         if path.is_dir() {
-            collect_markdown_files(&path, root, out);
+            collect_markdown_files(&path, out);
         } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
             out.push(path);
         }
@@ -552,7 +552,7 @@ pub async fn rag_reindex() -> Result<RagStatus, String> {
     let root = vault_root()?;
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let mut files = Vec::new();
-    collect_markdown_files(&root, &root, &mut files);
+    collect_markdown_files(&root, &mut files);
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))

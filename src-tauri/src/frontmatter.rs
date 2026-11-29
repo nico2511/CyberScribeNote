@@ -49,9 +49,9 @@ pub(crate) fn note_body_split(content: &str) -> (String, bool) {
     (content.to_string(), false)
 }
 
-fn strip_bom<'a>(content: &'a str) -> (usize, &'a str) {
-    if content.starts_with('\u{feff}') {
-        (3, &content[3..])
+fn strip_bom(content: &str) -> (usize, &str) {
+    if let Some(stripped) = content.strip_prefix('\u{feff}') {
+        (3, stripped)
     } else {
         (0, content)
     }
@@ -61,15 +61,13 @@ fn find_closing_fence(rest: &str) -> Option<usize> {
     let bytes = rest.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
-        if i == 0 || bytes[i - 1] == b'\n' {
-            if rest[i..].starts_with("---") {
-                let after = i + 3;
-                if after == bytes.len() {
-                    return Some(i);
-                }
-                if rest[after..].starts_with("\r\n") || rest[after..].starts_with('\n') {
-                    return Some(i);
-                }
+        if (i == 0 || bytes[i - 1] == b'\n') && rest[i..].starts_with("---") {
+            let after = i + 3;
+            if after == bytes.len() {
+                return Some(i);
+            }
+            if rest[after..].starts_with("\r\n") || rest[after..].starts_with('\n') {
+                return Some(i);
             }
         }
         i += 1;

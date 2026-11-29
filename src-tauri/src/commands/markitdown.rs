@@ -499,7 +499,6 @@ mod tests {
     use super::{
         check_markitdown_output_bytes, finalize_import_documents_outcome, is_supported_extension,
         wait_child_with_timeout, MAX_MARKITDOWN_OUTPUT_BYTES,
-        MARKITDOWN_SUBPROCESS_TIMEOUT,
     };
     use std::process::{Command, Stdio};
     use std::time::Duration;

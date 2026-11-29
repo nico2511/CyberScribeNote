@@ -805,8 +805,10 @@
         saving={noteSession.saving}
         saveFailed={noteSession.saveFailed}
         externalConflict={noteSession.externalConflict}
-        onReloadFromDisk={() =>
-          noteSession.selectedPath && reloadNoteFromDisk(noteSession.selectedPath)}
+        onReloadFromDisk={() => {
+          const path = noteSession.selectedPath;
+          if (path) void reloadNoteFromDisk(path);
+        }}
         onForceSave={() => forceSaveCurrentNote()}
         ollamaAvailable={ollamaSession.status.available}
         aiLoading={aiQueue.aiLoading}

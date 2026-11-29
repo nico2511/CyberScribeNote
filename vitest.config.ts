@@ -9,8 +9,8 @@ export default defineConfig({
     environment: "node",
     coverage: {
       provider: "v8",
-      include: ["src/lib/**/*.ts"],
-      exclude: ["**/*.test.ts", "**/*.svelte.ts"],
+      include: ["src/lib/**/*.ts", "src/lib/**/*.svelte.ts"],
+      exclude: ["**/*.test.ts"],
     },
   },
   resolve: {

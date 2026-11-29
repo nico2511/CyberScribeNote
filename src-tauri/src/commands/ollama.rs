@@ -613,7 +613,7 @@ pub fn ollama_start_service() -> Result<String, String> {
                 .map_err(|e| e.to_string())?;
         }
 
-        return Ok("Démarrage d'Ollama demandé.".into());
+        Ok("Démarrage d'Ollama demandé.".into())
     }
 }
 

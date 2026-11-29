@@ -14,7 +14,7 @@ pub struct WhisperCacheEntry {
 pub fn list_whisper_cache_entries(models_dir: &Path, limit: usize) -> Vec<WhisperCacheEntry> {
     let mut entries = Vec::new();
     scan_cache_dir(models_dir, models_dir, &mut entries, 0);
-    entries.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.size_bytes));
     entries.truncate(limit);
     entries
 }
