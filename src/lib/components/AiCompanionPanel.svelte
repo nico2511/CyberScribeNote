@@ -493,7 +493,7 @@
           onchange={(e) => onAutoTypoToggle(e.currentTarget.checked)}
         />
         <span>
-          <strong class="text-text">Correction auto des fautes</strong> — orthographe corrigée au fil de l'écriture
+          <strong class="text-text">Correction auto des fautes</strong> — règles locales appliquées tout de suite (sauvegarde auto) ; cas difficiles en proposition Ollama
         </span>
       </label>
       <label class="mt-2 flex cursor-pointer items-start gap-2 text-[11px] text-text-muted">

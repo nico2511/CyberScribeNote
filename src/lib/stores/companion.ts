@@ -33,7 +33,7 @@ export function saveProactiveEnabled(enabled: boolean) {
   localStorage.setItem(PROACTIVE_KEY, enabled ? "1" : "0");
 }
 
-/** Correction automatique des fautes (locale, sans Ollama). */
+/** Correction orthographique auto : règles locales (sauvegarde immédiate) et propositions Ollama pour le reste. */
 export function loadAutoTypoFixEnabled(): boolean {
   if (typeof localStorage === "undefined") return false;
   return localStorage.getItem(AUTO_TYPO_KEY) === "1";
