@@ -1,0 +1,88 @@
+<script lang="ts">
+  import PixelIcon from "$lib/components/PixelIcon.svelte";
+  import type { ThemeMode } from "$lib/types";
+
+  interface Props {
+    recording: boolean;
+    voiceHotkey: string;
+    ollamaAvailable: boolean;
+    activeModel: string;
+    statusMessage: string;
+    theme: ThemeMode;
+    onVoiceToggle: () => void;
+    onOllamaClick: () => void;
+    onSearch: () => void;
+    onSettings: () => void;
+    onThemeToggle: () => void;
+  }
+
+  let {
+    recording,
+    voiceHotkey,
+    ollamaAvailable,
+    activeModel,
+    statusMessage,
+    theme,
+    onVoiceToggle,
+    onOllamaClick,
+    onSearch,
+    onSettings,
+    onThemeToggle,
+  }: Props = $props();
+</script>
+
+<header class="flex shrink-0 items-center justify-between px-4 py-2">
+  <div class="flex items-center gap-3 text-xs text-text-muted">
+    <button
+      type="button"
+      class="rounded-lg px-2 py-0.5 transition hover:bg-surface-muted {recording ? 'bg-danger/20' : ''}"
+      onclick={onVoiceToggle}
+      aria-label="Dictée vocale, raccourci {voiceHotkey}"
+      title="Push-to-talk ({voiceHotkey}) — appuyez pour parler, rappuyez pour arrêter"
+    >
+      <span class="inline-flex items-center gap-1">
+        <PixelIcon name="mic" size={16} class={recording ? "text-danger" : ""} />
+        {recording ? "REC…" : voiceHotkey}
+      </span>
+    </button>
+    <button
+      type="button"
+      class="rounded-lg px-1 transition hover:bg-surface-muted {ollamaAvailable ? '' : 'text-accent-blue'}"
+      onclick={onOllamaClick}
+      title={ollamaAvailable ? "Ollama connecté — réglages" : "Cliquer pour démarrer Ollama"}
+    >
+      Ollama : {ollamaAvailable ? "connecté" : "hors ligne"}
+      {#if ollamaAvailable}
+        · {activeModel}
+      {/if}
+    </button>
+    {#if statusMessage}
+      <span class="text-accent-blue">· {statusMessage}</span>
+    {/if}
+  </div>
+  <div class="flex items-center gap-2">
+    <button
+      type="button"
+      class="rounded-2xl border border-border px-3 py-1.5 text-xs transition hover:bg-surface-muted"
+      onclick={onSearch}
+    >
+      ⌕ Recherche
+      <kbd class="ml-1 rounded border border-border px-1 text-[10px]">Ctrl+T</kbd>
+    </button>
+    <button
+      type="button"
+      class="rounded-2xl border border-border px-3 py-1.5 text-xs transition hover:bg-surface-muted"
+      onclick={onSettings}
+    >
+      ⚙ Réglages
+      <kbd class="ml-1 rounded border border-border px-1 text-[10px]">Ctrl+,</kbd>
+    </button>
+    <button
+      type="button"
+      class="rounded-2xl border border-border px-3 py-1.5 text-xs transition hover:bg-surface-muted"
+      onclick={onThemeToggle}
+    >
+      {theme === "light" ? "☾ Sombre" : "☀ Clair"}
+    </button>
+  </div>
+</header>

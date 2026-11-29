@@ -1,6 +1,7 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { invoke } from "$lib/tauri/api";
 import { notify } from "$lib/stores/notifications";
+import { userConfirm } from "$lib/stores/userDialog";
 import { refreshVault } from "$lib/stores/vaultStore.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 import type { ImportDocumentsResult, MarkitdownStatus } from "$lib/types";
@@ -35,7 +36,7 @@ export async function importTextFilesAsNotes(deps: NoteIoDeps): Promise<void> {
   });
   if (!picked) return;
   const paths = Array.isArray(picked) ? picked : [picked];
-  if (!confirm(IMPORT_CONFIRM)) return;
+  if (!(await userConfirm(IMPORT_CONFIRM))) return;
   try {
     const created = await invoke<string[]>("import_text_files", {
       paths,
@@ -115,7 +116,7 @@ export async function importDocumentsAsNotes(deps: NoteIoDeps): Promise<void> {
   });
   if (!picked) return;
   const paths = Array.isArray(picked) ? picked : [picked];
-  if (!confirm(DOC_IMPORT_CONFIRM)) return;
+  if (!(await userConfirm(DOC_IMPORT_CONFIRM))) return;
 
   deps.setStatus(`Conversion MarkItDown (${paths.length} fichier${paths.length > 1 ? "s" : ""})…`);
   try {

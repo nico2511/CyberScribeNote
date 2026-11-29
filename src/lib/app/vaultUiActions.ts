@@ -1,4 +1,5 @@
 import { notify } from "$lib/stores/notifications";
+import { userConfirm, userPrompt } from "$lib/stores/userDialog";
 import {
   createFolder as createVaultFolder,
   createNote as createVaultNote,
@@ -16,14 +17,14 @@ export async function createNoteWithPrompt(
   parentPath: string,
   deps: VaultUiDeps,
 ): Promise<void> {
-  const name = prompt("Nom de la note :");
+  const name = await userPrompt("Nom de la note :");
   if (!name?.trim()) return;
   const path = await createVaultNote(parentPath, name.trim());
   await deps.openNote(path);
 }
 
 export async function createFolderWithPrompt(parentPath: string): Promise<void> {
-  const name = prompt("Nom du dossier :");
+  const name = await userPrompt("Nom du dossier :");
   if (!name?.trim()) return;
   await createVaultFolder(parentPath, name.trim());
 }
@@ -33,13 +34,13 @@ export async function deleteVaultPath(path: string, deps: VaultUiDeps): Promise<
   const label = path.split("/").pop() ?? path;
   if (isNote) {
     if (
-      !confirm(
+      !(await userConfirm(
         `Mettre « ${label} » à la corbeille ?\n\nLa note quittera le vault ; l'historique des versions reste dans le vault. Si un fichier .txt / .text jumeau existe encore, il sera aussi supprimé.`,
-      )
+      ))
     ) {
       return;
     }
-  } else if (!confirm(`Supprimer le dossier vide « ${label} » ?`)) {
+  } else if (!(await userConfirm(`Supprimer le dossier vide « ${label} » ?`))) {
     return;
   }
   try {
@@ -57,7 +58,7 @@ export async function deleteVaultPath(path: string, deps: VaultUiDeps): Promise<
 
 export async function renameVaultPath(path: string, deps: VaultUiDeps): Promise<void> {
   const current = path.split("/").pop()?.replace(/\.md$/, "") ?? "";
-  const name = prompt("Nouveau nom de la note :", current);
+  const name = await userPrompt("Nouveau nom de la note :", current);
   if (!name?.trim() || name.trim() === current) return;
   try {
     await renameVaultNote(path, name.trim());

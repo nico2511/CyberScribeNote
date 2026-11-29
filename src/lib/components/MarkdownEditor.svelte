@@ -15,9 +15,12 @@
   import TableCell from "@tiptap/extension-table-cell";
   import EditorContextMenu from "./EditorContextMenu.svelte";
   import OutlinePanel from "./OutlinePanel.svelte";
+  import MarkdownFormatToolbar from "./MarkdownFormatToolbar.svelte";
+  import MarkdownEditorNoteHeader from "./MarkdownEditorNoteHeader.svelte";
+  import MarkdownEditorActionBar from "./MarkdownEditorActionBar.svelte";
   import type { AiAction } from "$lib/types";
   import type { AiActionRequest, TextSelection } from "$lib/voice/commands";
-  import { TRANSLATE_LANGUAGES, type TranslateLang } from "$lib/ai/languages";
+  import type { TranslateLang } from "$lib/ai/languages";
   import {
     extractOutline,
     htmlToMarkdown,
@@ -31,6 +34,7 @@
   import { ResizableImage } from "$lib/tiptap/resizableImage";
   import { WikiLink } from "$lib/tiptap/wikiLink";
   import { resolveMediaUrl } from "$lib/vault/media";
+  import { userPrompt } from "$lib/stores/userDialog";
 
   interface Props {
     content: string;
@@ -118,24 +122,14 @@
   let editor: Editor | null = null;
   let applyingExternal = false;
   let lastEmitted = "";
-  let aiMenuOpen = $state(false);
-  let translateMenuOpen = $state(false);
-  let aiMenuRef = $state<HTMLDivElement | null>(null);
   let selection = $state<TextSelection | null>(null);
   let selectionPinned = $state(false);
   let editorMenuOpen = $state(false);
   let editorMenuPos = $state({ x: 0, y: 0 });
   let editorMenuHasSelection = $state(false);
   let outlineItems = $state<OutlineItem[]>([]);
-  let imageMenuOpen = $state(false);
   let proactiveTimer: ReturnType<typeof setTimeout> | null = null;
   let autoTypoTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const aiActions: { id: AiAction; label: string; desc: string }[] = [
-    { id: "summarize", label: "Résumer", desc: "Ajoute un résumé en fin de note" },
-    { id: "reformulate", label: "Reformuler", desc: "Suggestion (panneau Compagnon)" },
-    { id: "correct", label: "Corriger", desc: "Orthographe & grammaire" },
-  ];
 
   function fullMarkdownFromEditor(): string {
     if (!editor) return content;
@@ -394,35 +388,24 @@
     emitChange();
   }
 
-  function setImageWidth(width: string) {
+  function onImageResize(width: string) {
     if (!editor) return;
     editor.chain().focus().updateAttributes("image", { width }).run();
     emitChange();
-    imageMenuOpen = false;
   }
 
-  function toggleAiMenu(e: MouseEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-    imageMenuOpen = false;
-    if (!aiMenuOpen) {
-      // Figer la sélection AVANT les clics du menu (sinon TipTap la perd)
-      readSelectionFromEditor();
-      selectionPinned = !!selection;
-      aiMenuOpen = true;
-    } else {
-      selectionPinned = false;
-      aiMenuOpen = false;
-      translateMenuOpen = false;
-    }
+  function prepareAiMenu() {
+    readSelectionFromEditor();
+    selectionPinned = !!selection;
   }
 
-  function runAi(e: MouseEvent, action: AiAction, translateTo?: TranslateLang) {
-    e.stopPropagation();
-    const targetSel = selection;
-    aiMenuOpen = false;
-    translateMenuOpen = false;
+  function clearAiMenuPin() {
     selectionPinned = false;
+  }
+
+  function handleAiRun(action: AiAction, translateTo?: TranslateLang) {
+    const targetSel = selection;
+    clearAiMenuPin();
     onAiAction({ action, selection: targetSel ?? undefined, translateTo });
     selection = null;
     onSelectionChange?.(null);
@@ -430,13 +413,6 @@
 
   function handleWindowClick(e: MouseEvent) {
     const target = e.target as HTMLElement;
-    if (aiMenuOpen && aiMenuRef && !aiMenuRef.contains(target)) {
-      aiMenuOpen = false;
-      translateMenuOpen = false;
-    }
-    if (imageMenuOpen && !target.closest?.("[data-image-menu]")) {
-      imageMenuOpen = false;
-    }
     if (target.closest?.(".wikilink")) {
       const title = target.closest(".wikilink")?.getAttribute("data-wikilink");
       if (title) {
@@ -469,7 +445,7 @@
     selection = null;
   }
 
-  function handleContextFormat(
+  async function handleContextFormat(
     action:
       | "bold"
       | "italic"
@@ -530,7 +506,7 @@
         break;
       case "link": {
         const prev = editor.getAttributes("link").href as string | undefined;
-        const url = window.prompt("URL du lien", prev ?? "https://");
+        const url = await userPrompt("URL du lien", prev ?? "https://");
         if (url === null) break;
         if (!url.trim()) chain.extendMarkRange("link").unsetLink().run();
         else chain.extendMarkRange("link").setLink({ href: url.trim() }).run();
@@ -610,9 +586,9 @@
 
   const noteMeta = $derived(parseFrontmatterMeta(content));
 
-  function editTags() {
+  async function editTags() {
     const current = noteMeta.tags.join(", ");
-    const next = window.prompt("Tags (séparés par des virgules)", current);
+    const next = await userPrompt("Tags (séparés par des virgules)", current);
     if (next == null) return;
     const tags = next
       .split(",")
@@ -726,19 +702,23 @@
       label: "🔗",
       title: "Lien",
       action: () => {
-        const url = prompt("URL du lien :");
-        if (!url) return;
-        editor?.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
+        void (async () => {
+          const url = await userPrompt("URL du lien :");
+          if (!url) return;
+          editor?.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
+        })();
       },
     },
     {
       label: "[[ ]]",
       title: "Wikilink",
       action: () => {
-        const name = prompt("Titre de la note :");
-        if (!name?.trim()) return;
-        editor?.commands.setWikiLink(name.trim());
-        emitChange();
+        void (async () => {
+          const name = await userPrompt("Titre de la note :");
+          if (!name?.trim()) return;
+          editor?.commands.setWikiLink(name.trim());
+          emitChange();
+        })();
       },
     },
     {
@@ -883,251 +863,40 @@
 
 <section class="flex h-full min-w-0 flex-1 flex-col overflow-hidden rounded-3xl border border-border bg-surface shadow-sm">
   <header class="flex items-center justify-between border-b border-border px-4 py-3">
-    <div class="min-w-0">
-      <h2 class="truncate text-lg font-semibold">{title || "Sans titre"}</h2>
-      <p class="text-xs text-text-muted">
-        {#if saving}
-          Sauvegarde…
-        {:else if externalConflict}
-          Conflit : le fichier a été modifié ailleurs — non enregistré
-        {:else if saveFailed}
-          Échec de la sauvegarde — modifications non enregistrées
-        {:else if dirty}
-          Modifications non sauvegardées
-        {:else}
-          Sauvegardé
-        {/if}
-        {#if noteMeta.updated}
-          <span class="text-text-muted/80"> · maj {noteMeta.updated}</span>
-        {/if}
-      </p>
-      {#if externalConflict}
-        <div class="mt-1 flex flex-wrap gap-2">
-          <button
-            type="button"
-            class="rounded-lg border border-border px-2 py-0.5 text-[10px] transition hover:bg-surface-muted"
-            onclick={() => onReloadFromDisk?.()}
-          >
-            Recharger depuis le disque
-          </button>
-          <button
-            type="button"
-            class="rounded-lg border border-danger/40 px-2 py-0.5 text-[10px] text-danger transition hover:bg-danger/10"
-            onclick={() => onForceSave?.()}
-          >
-            Écraser sur le disque
-          </button>
-        </div>
-      {/if}
-      <button
-        type="button"
-        class="mt-1 max-w-full truncate rounded-lg px-1.5 py-0.5 text-left text-[10px] text-text-muted transition hover:bg-accent-lavender/20"
-        title="Modifier les tags"
-        onclick={editTags}
-      >
-        {#if noteMeta.tags.length}
-          {noteMeta.tags.map((t) => `#${t}`).join(" ")}
-        {:else}
-          + tags
-        {/if}
-      </button>
-    </div>
+    <MarkdownEditorNoteHeader
+      {title}
+      {saving}
+      {externalConflict}
+      {saveFailed}
+      {dirty}
+      {noteMeta}
+      {onReloadFromDisk}
+      {onForceSave}
+      onEditTags={editTags}
+    />
 
-    <div class="flex items-center gap-2">
-      <button
-        type="button"
-        class="rounded-2xl border border-border bg-surface px-3 py-1.5 text-xs transition hover:bg-surface-muted"
-        onclick={onInsertImage}
-        title="Insérer une image à la position du curseur"
-      >
-        Image
-      </button>
-
-      <div class="relative" data-image-menu>
-        <button
-          type="button"
-          class="rounded-2xl border border-border bg-surface px-3 py-1.5 text-xs transition hover:bg-surface-muted"
-          onclick={(e) => {
-            e.stopPropagation();
-            aiMenuOpen = false;
-            imageMenuOpen = !imageMenuOpen;
-          }}
-          title="Redimensionner l'image sélectionnée"
-        >
-          Taille
-        </button>
-        {#if imageMenuOpen}
-          <div
-            class="absolute right-0 top-full z-50 mt-1 min-w-[8rem] overflow-hidden rounded-xl border border-border bg-surface py-1 shadow-lg"
-            style:box-shadow="var(--shadow)"
-          >
-            {#each [["280", "S"], ["420", "M"], ["640", "L"], ["100%", "100%"]] as [w, label]}
-              <button
-                type="button"
-                class="block w-full px-3 py-1.5 text-left text-xs hover:bg-surface-muted"
-                onclick={() => setImageWidth(w)}
-              >
-                {label}
-              </button>
-            {/each}
-          </div>
-        {/if}
-      </div>
-
-      <!-- Pas d'overflow-hidden ici : sinon le menu IA est clipé et « ne fait rien ». -->
-      <div
-        class="relative z-40 flex min-w-0 items-stretch rounded-2xl border border-border"
-        bind:this={aiMenuRef}
-      >
-        {#if onToggleCompanion}
-          <button
-            type="button"
-            class="relative min-w-[7.5rem] overflow-hidden rounded-l-2xl bg-surface px-3 py-1.5 text-xs transition hover:bg-surface-muted {companionOpen
-              ? 'bg-accent-lavender/30'
-              : ''}"
-            onclick={(e) => {
-              e.stopPropagation();
-              aiMenuOpen = false;
-              onToggleCompanion();
-            }}
-            title="Afficher / masquer le panneau Compagnon IA"
-          >
-            {#if companionBusy}
-              <span
-                class="pointer-events-none absolute inset-y-0 left-0 bg-accent-lavender/45 companion-work-bar"
-                aria-hidden="true"
-              ></span>
-            {/if}
-            <span class="relative z-[1]">
-              {companionBusy ? companionBusyLabel || "Scribe travaille…" : "Compagnon IA"}
-            </span>
-          </button>
-        {/if}
-        <button
-          type="button"
-          class="border-l border-border bg-surface px-2.5 py-1.5 text-xs font-medium transition hover:bg-accent-lavender/25 disabled:opacity-40 {aiMenuOpen
-            ? 'bg-accent-lavender/30'
-            : ''} {onToggleCompanion ? 'rounded-r-2xl' : 'rounded-2xl'}"
-          disabled={aiLoading}
-          title={ollamaAvailable ? "Actions IA (résumer, reformuler…)" : "Configurez Ollama dans les réglages"}
-          onclick={toggleAiMenu}
-          aria-label="Menu actions IA"
-          aria-expanded={aiMenuOpen}
-          aria-haspopup="menu"
-        >
-          {aiLoading ? "…" : "IA ▾"}
-        </button>
-        {#if aiMenuOpen}
-          <div
-            role="menu"
-            class="absolute right-0 top-full z-[80] mt-1 min-w-[13rem] overflow-hidden rounded-xl border border-border bg-surface py-1 shadow-lg"
-            style:box-shadow="var(--shadow)"
-          >
-            {#if !ollamaAvailable}
-              <p class="border-b border-border px-3 py-2 text-xs text-text-muted">
-                Ollama hors ligne — ouvrez les Réglages pour démarrer.
-              </p>
-            {/if}
-            {#if selection}
-              <p class="border-b border-border px-3 py-1.5 text-[10px] text-accent-lavender">
-                Cible : sélection ({selection.text.length} car.)
-              </p>
-            {:else}
-              <p class="border-b border-border px-3 py-1.5 text-[10px] text-text-muted">
-                Cible : note entière
-              </p>
-            {/if}
-            {#each aiActions as action (action.id)}
-              <button
-                type="button"
-                role="menuitem"
-                class="block w-full px-3 py-2 text-left transition hover:bg-surface-muted disabled:opacity-40"
-                disabled={!ollamaAvailable || aiLoading}
-                onclick={(e) => runAi(e, action.id)}
-              >
-                <span class="block text-xs font-medium">{action.label}</span>
-                <span class="block text-[10px] text-text-muted">{action.desc}</span>
-              </button>
-            {/each}
-            <button
-              type="button"
-              role="menuitem"
-              class="block w-full px-3 py-2 text-left transition hover:bg-surface-muted disabled:opacity-40"
-              disabled={!ollamaAvailable || aiLoading}
-              onclick={(e) => {
-                e.stopPropagation();
-                translateMenuOpen = !translateMenuOpen;
-              }}
-            >
-              <span class="block text-xs font-medium">Traduire ▾</span>
-              <span class="block text-[10px] text-text-muted">EN · DE · ES · IT · PT · NL</span>
-            </button>
-            {#if translateMenuOpen}
-              <div class="border-t border-border bg-surface-muted/50 py-1">
-                {#each TRANSLATE_LANGUAGES as lang (lang.id)}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    class="block w-full px-4 py-1.5 text-left text-xs transition hover:bg-accent-blue/20 disabled:opacity-40"
-                    disabled={!ollamaAvailable || aiLoading}
-                    onclick={(e) => runAi(e, "translate", lang.id)}
-                  >
-                    {lang.label}
-                    <span class="text-text-muted"> · {lang.native}</span>
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        {/if}
-      </div>
-
-      <button
-        type="button"
-        class="rounded-2xl border border-border bg-surface px-3 py-1.5 text-xs transition hover:bg-surface-muted"
-        onclick={onExport}
-      >
-        Exporter
-      </button>
-
-      {#if onOpenHistory}
-        <button
-          type="button"
-          class="rounded-2xl border border-border bg-surface px-3 py-1.5 text-xs transition hover:bg-surface-muted"
-          title="Versions précédentes de cette note"
-          onclick={onOpenHistory}
-        >
-          Historique
-        </button>
-      {/if}
-
-      <button
-        type="button"
-        class="btn-accent px-3 py-1.5 text-xs disabled:opacity-40"
-        disabled={!dirty || saving}
-        onclick={onSave}
-      >
-        Sauver
-      </button>
-    </div>
+    <MarkdownEditorActionBar
+      {ollamaAvailable}
+      {aiLoading}
+      {selection}
+      {companionOpen}
+      {companionBusy}
+      {companionBusyLabel}
+      {onToggleCompanion}
+      {dirty}
+      {saving}
+      {onInsertImage}
+      {onExport}
+      {onOpenHistory}
+      {onSave}
+      {onImageResize}
+      onPrepareAiMenu={prepareAiMenu}
+      onAiMenuClosed={clearAiMenuPin}
+      onAiRun={handleAiRun}
+    />
   </header>
 
-  <div
-    class="flex flex-wrap items-center gap-1 border-b border-border bg-surface-muted/50 px-4 py-1.5"
-    role="toolbar"
-    aria-label="Formatage"
-  >
-    {#each toolbarButtons as btn (btn.title)}
-      <button
-        type="button"
-        class="rounded-lg border border-border bg-surface px-2 py-0.5 font-mono text-[11px] transition hover:bg-accent-blue/20"
-        title={btn.title}
-        onclick={btn.action}
-      >
-        {btn.label}
-      </button>
-    {/each}
-  </div>
+  <MarkdownFormatToolbar buttons={toolbarButtons} />
 
   <OutlinePanel items={outlineItems} onNavigate={navigateOutline} />
 
