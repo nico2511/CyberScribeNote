@@ -7,6 +7,8 @@ mod rag_hybrid;
 mod net_util;
 mod note_disk;
 mod ollama_sanitize;
+#[cfg(test)]
+mod ollama_mock_http;
 mod vault_history;
 mod vault_path;
 mod voice_cache;

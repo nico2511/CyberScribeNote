@@ -139,15 +139,26 @@ pub async fn embed_text(
     is_query: bool,
 ) -> Result<Vec<f32>, String> {
     let host = crate::commands::config::host_url();
+    embed_text_with_host(client, &host, model, text, is_query).await
+}
+
+pub(crate) async fn embed_text_with_host(
+    client: &reqwest::Client,
+    host: &str,
+    model: &str,
+    text: &str,
+    is_query: bool,
+) -> Result<Vec<f32>, String> {
+    let host = host.trim_end_matches('/');
     let payload = prefix_for_embed(model, text, is_query);
     if PREFER_BATCH_EMBED.load(Ordering::Relaxed) {
-        if let Ok(mut batch) = embed_batch_api(client, &host, model, &[payload.clone()]).await {
+        if let Ok(mut batch) = embed_batch_api(client, host, model, &[payload.clone()]).await {
             if let Some(one) = batch.pop() {
                 return Ok(one);
             }
         }
     }
-    embed_one_legacy(client, &host, model, &payload).await
+    embed_one_legacy(client, host, model, &payload).await
 }
 
 pub async fn embed_texts_batched(
@@ -219,5 +230,80 @@ mod tests {
         assert!(is_nomic_embed_model("nomic-embed-text"));
         assert!(is_nomic_embed_model("Nomic-Embed-text-v1"));
         assert!(!is_nomic_embed_model("snowflake-arctic-embed"));
+    }
+
+    #[tokio::test]
+    async fn mock_embed_batch_uses_nomic_prefixes() {
+        use crate::ollama_mock_http::{MockOllama, MockOllamaConfig};
+
+        reset_embed_api_probe();
+        let server = MockOllama::start(MockOllamaConfig {
+            embed_dim: 4,
+            ..MockOllamaConfig::default()
+        })
+        .await
+        .expect("mock");
+
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let model = "nomic-embed-text";
+        let emb = embed_text_with_host(&client, &server.base_url, model, "bonjour", false)
+            .await
+            .expect("doc embed");
+        assert_eq!(emb.len(), 4);
+
+        let reqs = server.requests();
+        let embed_req = reqs.iter().find(|r| r.path == "/api/embed").expect("batch embed");
+        let input = embed_req.body["input"].as_array().expect("input array");
+        assert!(input[0].as_str().unwrap().starts_with("search_document:"));
+
+        let _ = embed_text_with_host(&client, &server.base_url, model, "question", true)
+            .await
+            .expect("query embed");
+        let embed2 = server
+            .requests()
+            .into_iter()
+            .filter(|r| r.path == "/api/embed")
+            .last()
+            .expect("second batch");
+        let input2 = embed2.body["input"].as_array().unwrap();
+        assert!(input2[0].as_str().unwrap().starts_with("search_query:"));
+    }
+
+    #[tokio::test]
+    async fn mock_embed_falls_back_to_legacy_on_404() {
+        use crate::ollama_mock_http::{MockOllama, MockOllamaConfig};
+
+        reset_embed_api_probe();
+        let server = MockOllama::start(MockOllamaConfig {
+            embed_batch_404: true,
+            embed_dim: 3,
+            ..MockOllamaConfig::default()
+        })
+        .await
+        .expect("mock");
+
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+
+        let emb = embed_text_with_host(
+            &client,
+            &server.base_url,
+            "nomic-embed-text",
+            "doc",
+            false,
+        )
+        .await
+        .expect("legacy fallback");
+        assert_eq!(emb.len(), 3);
+
+        let captured = server.requests();
+        let paths: Vec<_> = captured.iter().map(|r| r.path.as_str()).collect();
+        assert!(paths.contains(&"/api/embed"));
+        assert!(paths.contains(&"/api/embeddings"));
     }
 }

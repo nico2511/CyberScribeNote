@@ -169,6 +169,14 @@ async fn resolve_num_ctx(
     context_window_for_prompt(prompt_len, cap)
 }
 
+#[cfg(test)]
+pub(crate) fn clear_model_context_cache_for_tests() {
+    model_context_cache()
+        .lock()
+        .expect("model ctx cache")
+        .clear();
+}
+
 fn format_ollama_http_error(status: u16, body: &str) -> String {
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(body) {
         if let Some(err) = json.get("error").and_then(|v| v.as_str()) {
@@ -1005,13 +1013,24 @@ async fn ollama_chat_with(
     model: Option<String>,
     params: GenerateParams,
 ) -> Result<String, String> {
-    let config = load_config();
-    let host = config.ollama_host.trim_end_matches('/').to_string();
+    let host = host_url();
+    ollama_chat_with_host(&host, system, user, model, params).await
+}
+
+pub(crate) async fn ollama_chat_with_host(
+    host: &str,
+    system: String,
+    user: String,
+    model: Option<String>,
+    params: GenerateParams,
+) -> Result<String, String> {
+    let host = host.trim_end_matches('/');
     let prompt_len = system.len() + user.len();
     let client = ollama_chat_client(false, prompt_len)?;
 
+    let config = load_config();
     let model = model.unwrap_or(config.selected_model);
-    let num_ctx = resolve_num_ctx(&client, &host, &model, prompt_len).await;
+    let num_ctx = resolve_num_ctx(&client, host, &model, prompt_len).await;
 
     let body = OllamaChatRequest {
         model: model.clone(),
@@ -1048,13 +1067,24 @@ async fn ollama_chat_stream_request(
     model: Option<String>,
     params: &GenerateParams,
 ) -> Result<reqwest::Response, String> {
-    let config = load_config();
-    let host = config.ollama_host.trim_end_matches('/').to_string();
+    let host = host_url();
+    ollama_chat_stream_with_host(&host, system, user, model, params).await
+}
+
+pub(crate) async fn ollama_chat_stream_with_host(
+    host: &str,
+    system: String,
+    user: String,
+    model: Option<String>,
+    params: &GenerateParams,
+) -> Result<reqwest::Response, String> {
+    let host = host.trim_end_matches('/');
     let prompt_len = system.len() + user.len();
     let client = ollama_chat_client(true, prompt_len)?;
 
+    let config = load_config();
     let model = model.unwrap_or(config.selected_model);
-    let num_ctx = resolve_num_ctx(&client, &host, &model, prompt_len).await;
+    let num_ctx = resolve_num_ctx(&client, host, &model, prompt_len).await;
     let body = OllamaChatRequest {
         model: model.clone(),
         messages: chat_messages(&system, &user),
@@ -1080,6 +1110,64 @@ async fn ollama_chat_stream_request(
         return Err(ollama_http_error_message(response).await);
     }
     Ok(response)
+}
+
+#[cfg(test)]
+pub(crate) async fn collect_ollama_ndjson_response<F>(
+    cancel: &AtomicBool,
+    response: reqwest::Response,
+    extract_chunk: F,
+) -> Result<String, String>
+where
+    F: Fn(&serde_json::Value) -> Option<String>,
+{
+    let mut stream = response.bytes_stream();
+    let mut buffer = String::new();
+    let mut full = String::new();
+    let chunk_timeout = std::time::Duration::from_secs(STREAM_CHUNK_TIMEOUT_SECS);
+
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(full.trim().to_string());
+        }
+
+        let next_chunk = tokio::time::timeout(chunk_timeout, stream.next())
+            .await
+            .map_err(|_| "Flux Ollama interrompu (aucun fragment reçu à temps)".to_string())?;
+
+        let Some(chunk_result) = next_chunk else {
+            break;
+        };
+
+        let chunk = chunk_result.map_err(|e| e.to_string())?;
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+
+        while let Some(newline) = buffer.find('\n') {
+            let line: String = buffer.drain(..=newline).collect();
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let json: serde_json::Value =
+                serde_json::from_str(line).map_err(|e| format!("Réponse Ollama invalide : {e}"))?;
+
+            if let Some(err) = json.get("error").and_then(|v| v.as_str()) {
+                return Err(err.to_string());
+            }
+
+            if let Some(piece) = extract_chunk(&json) {
+                if !piece.is_empty() {
+                    full.push_str(&piece);
+                }
+            }
+
+            if json.get("done").and_then(|v| v.as_bool()) == Some(true) {
+                return Ok(full.trim().to_string());
+            }
+        }
+    }
+
+    Ok(full.trim().to_string())
 }
 
 fn build_custom_chat_messages(
@@ -1491,5 +1579,209 @@ mod tests {
         assert_eq!(extract_chat_stream_chunk(&json).as_deref(), Some("fragment"));
         let done = serde_json::json!({ "message": { "content": "" }, "done": true });
         assert!(extract_chat_stream_chunk(&done).is_none());
+    }
+
+    #[tokio::test]
+    async fn mock_chat_non_stream_validates_request_and_response() {
+        use crate::ollama_mock_http::{ChatExpectation, MockOllama, MockOllamaConfig};
+        use crate::ollama_sanitize::sanitize_ai_response_safe;
+
+        super::clear_model_context_cache_for_tests();
+        let server = MockOllama::start(MockOllamaConfig {
+            chat: ChatExpectation {
+                assistant: "Texte nettoyé — été à Paris.".into(),
+                ..ChatExpectation::default()
+            },
+            show_context_length: 16_384,
+            ..MockOllamaConfig::default()
+        })
+        .await
+        .expect("mock server");
+
+        let (system, user) = build_custom_chat_messages(
+            "Corrige",
+            "été à Paris",
+            None,
+            None,
+            Some("transform"),
+        );
+        assert!(system.contains(NOTE_TAG_RULE));
+        assert!(user.contains("<note>"));
+
+        let raw = super::ollama_chat_with_host(
+            &server.base_url,
+            system,
+            user,
+            Some("llama3.2".into()),
+            super::generate_params("custom"),
+        )
+        .await
+        .expect("chat");
+
+        let cleaned = sanitize_ai_response_safe(&raw, "custom", "été à Paris");
+        assert!(cleaned.contains("été") || cleaned.contains("Paris"));
+
+        let reqs = server.requests();
+        let chat = reqs
+            .iter()
+            .find(|r| r.path == "/api/chat")
+            .expect("chat request");
+        let messages = chat.body["messages"].as_array().expect("messages");
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(messages[1]["role"], "user");
+        assert!(messages[1]["content"].as_str().unwrap().contains("<note>"));
+        let num_ctx = chat.body["options"]["num_ctx"].as_u64();
+        assert!(num_ctx.is_some());
+        assert!(num_ctx.unwrap() <= 16_384);
+    }
+
+    #[tokio::test]
+    async fn mock_chat_stream_assembles_chunks_and_honours_cancel() {
+        use crate::ollama_mock_http::{ChatExpectation, MockOllama, MockOllamaConfig};
+        use std::sync::atomic::AtomicBool;
+
+        super::clear_model_context_cache_for_tests();
+        let server = MockOllama::start(MockOllamaConfig {
+            chat: ChatExpectation {
+                stream_chunks: vec!["Bon".into(), "jour".into(), " été".into()],
+                ..ChatExpectation::default()
+            },
+            ..MockOllamaConfig::default()
+        })
+        .await
+        .expect("mock server");
+
+        let response = super::ollama_chat_stream_with_host(
+            &server.base_url,
+            "sys".into(),
+            wrap_note("corps"),
+            Some("mock".into()),
+            &super::generate_params("custom"),
+        )
+        .await
+        .expect("stream request");
+
+        let cancel = AtomicBool::new(false);
+        let full = super::collect_ollama_ndjson_response(&cancel, response, extract_chat_stream_chunk)
+            .await
+            .expect("assembled");
+        assert_eq!(full, "Bonjour été");
+    }
+
+    #[tokio::test]
+    async fn mock_chat_stream_cancel_mid_flight() {
+        use crate::ollama_mock_http::{ChatExpectation, MockOllama, MockOllamaConfig};
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+
+        super::clear_model_context_cache_for_tests();
+        let server = MockOllama::start(MockOllamaConfig {
+            chat: ChatExpectation {
+                stream_chunks: vec!["A".into(), "B".into(), "C".into(), "D".into()],
+                ..ChatExpectation::default()
+            },
+            ..MockOllamaConfig::default()
+        })
+        .await
+        .expect("mock server");
+
+        let response = super::ollama_chat_stream_with_host(
+            &server.base_url,
+            "sys".into(),
+            wrap_note("x"),
+            Some("mock".into()),
+            &super::generate_params("reformulate"),
+        )
+        .await
+        .expect("stream");
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_flag = Arc::clone(&cancel);
+        let assembled = tokio::spawn(async move {
+            super::collect_ollama_ndjson_response(&cancel_flag, response, super::extract_chat_stream_chunk).await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let partial = assembled.await.unwrap().unwrap();
+        assert!(partial.starts_with('A'));
+        assert!(partial.len() < 4);
+    }
+
+    #[tokio::test]
+    async fn mock_chat_http_errors_surface_body() {
+        use crate::ollama_mock_http::{ChatExpectation, MockOllama, MockOllamaConfig};
+
+        super::clear_model_context_cache_for_tests();
+        let server = MockOllama::start(MockOllamaConfig {
+            chat: ChatExpectation {
+                http_status: 404,
+                error_body: r#"{"error":"model 'x' not found"}"#.into(),
+                ..ChatExpectation::default()
+            },
+            ..MockOllamaConfig::default()
+        })
+        .await
+        .expect("mock");
+
+        let err = super::ollama_chat_with_host(
+            &server.base_url,
+            "s".into(),
+            wrap_note("c"),
+            Some("x".into()),
+            super::generate_params("correct"),
+        )
+        .await
+        .expect_err("404");
+        assert!(err.contains("model 'x' not found"));
+
+        server.set_config(MockOllamaConfig {
+            chat: ChatExpectation {
+                http_status: 500,
+                error_body: "out of memory".into(),
+                ..ChatExpectation::default()
+            },
+            ..MockOllamaConfig::default()
+        });
+
+        let err2 = super::ollama_chat_with_host(
+            &server.base_url,
+            "s".into(),
+            wrap_note("c"),
+            Some("x".into()),
+            super::generate_params("correct"),
+        )
+        .await
+        .expect_err("500");
+        assert!(err2.contains("out of memory"));
+    }
+
+    #[tokio::test]
+    async fn mock_show_caps_num_ctx() {
+        use crate::ollama_mock_http::{MockOllama, MockOllamaConfig};
+
+        super::clear_model_context_cache_for_tests();
+        let server = MockOllama::start(MockOllamaConfig {
+            show_context_length: 8_192,
+            ..MockOllamaConfig::default()
+        })
+        .await
+        .expect("mock");
+
+        let huge_user = "x".repeat(200_000);
+        let _ = super::ollama_chat_with_host(
+            &server.base_url,
+            "system".repeat(4_000),
+            wrap_note(&huge_user),
+            Some("capped-model".into()),
+            super::generate_params("custom"),
+        )
+        .await;
+
+        let chat = server
+            .requests()
+            .into_iter()
+            .find(|r| r.path == "/api/chat")
+            .expect("chat");
+        assert_eq!(chat.body["options"]["num_ctx"].as_u64(), Some(8192));
     }
 }

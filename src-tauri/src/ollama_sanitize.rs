@@ -124,8 +124,15 @@ fn strip_model_thinking_blocks(text: &str) -> String {
         }
     }
     let trimmed = result.trim_start();
-    if trimmed.len() >= CLOSE.len() && trimmed[..CLOSE.len()].eq_ignore_ascii_case(CLOSE) {
-        result = trimmed[CLOSE.len()..].trim_start().to_string();
+    let lower_trim = trimmed.to_lowercase();
+    if lower_trim.starts_with(CLOSE) {
+        let mut cut = CLOSE.len().min(trimmed.len());
+        while cut > 0 && !trimmed.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        if cut > 0 && trimmed[..cut].eq_ignore_ascii_case(CLOSE) {
+            result = trimmed[cut..].trim_start().to_string();
+        }
     }
     result
 }
@@ -426,5 +433,48 @@ mod tests {
         let original = "texte d'origine inchangé";
         let out = sanitize_ai_response_safe("", "correct", original);
         assert!(!out.is_empty() || original.is_empty());
+    }
+
+    fn assert_valid_utf8(s: &str) {
+        assert!(std::str::from_utf8(s.as_bytes()).is_ok());
+    }
+
+    fn utf8_property_corpus() -> Vec<String> {
+        let seeds = [
+            "",
+            "éèàçœù",
+            "L’été « français » — apostrophe typographique",
+            "emoji 🎭🌈 quatre-octets",
+            "Intro <think>secret</think> suite",
+            "Voici le texte corrigé : segment utile.",
+        ];
+        let block = "- [Lien](https://example.test/path-long) étape répétée.\n";
+        let mut out = Vec::new();
+        for seed in seeds {
+            out.push(seed.to_string());
+            out.push(format!("{seed}{}{}", block.repeat(3), block.repeat(3)));
+            out.push(format!("{}{}", seed, "é".repeat(400)));
+        }
+        out.push("x".repeat(2100));
+        out
+    }
+
+    #[test]
+    fn sanitize_utf8_property_battery() {
+        let actions = ["correct", "reformulate", "translate", "custom"];
+        let original = "Texte d’origine avec été, ça et « guillemets ».";
+        for action in actions {
+            for sample in utf8_property_corpus() {
+                let raw = if sample.is_empty() {
+                    original.to_string()
+                } else {
+                    format!("{sample}\n\n{original}")
+                };
+                let out = sanitize_ai_response(&raw, action, original);
+                assert_valid_utf8(&out);
+                let safe = sanitize_ai_response_safe(&raw, action, original);
+                assert_valid_utf8(&safe);
+            }
+        }
     }
 }

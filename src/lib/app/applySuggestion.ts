@@ -44,6 +44,10 @@ export function resolveSelectionRange(
     return { start, end };
   }
 
+  if (countOccurrences(content, text) > 1) {
+    return null;
+  }
+
   const located = locateSelectionInContent(content, selection);
   if (located && content.slice(located.start, located.end) === text) {
     return located;
