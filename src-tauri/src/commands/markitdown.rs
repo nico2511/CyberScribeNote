@@ -15,8 +15,8 @@ pub const MARKITDOWN_SUBPROCESS_TIMEOUT: Duration = Duration::from_secs(60);
 pub const MAX_MARKITDOWN_OUTPUT_BYTES: usize = 10 * 1024 * 1024;
 
 const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "pdf", "docx", "doc", "pptx", "ppt", "xlsx", "xls", "html", "htm", "epub", "csv",
-    "json", "xml", "rtf", "odt", "msg", "eml", "zip",
+    "pdf", "docx", "doc", "pptx", "ppt", "xlsx", "xls", "html", "htm", "epub", "csv", "json",
+    "xml", "rtf", "odt", "msg", "eml", "zip",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -229,8 +229,11 @@ pub fn convert_file_to_markdown(app: Option<&AppHandle>, source: &Path) -> Resul
         .spawn()
         .map_err(|e| format!("Impossible de lancer MarkItDown ({python}) : {e}"))?;
 
-    let (stdout, stderr, status) =
-        collect_child_io(&mut child, MARKITDOWN_SUBPROCESS_TIMEOUT, MAX_MARKITDOWN_OUTPUT_BYTES)?;
+    let (stdout, stderr, status) = collect_child_io(
+        &mut child,
+        MARKITDOWN_SUBPROCESS_TIMEOUT,
+        MAX_MARKITDOWN_OUTPUT_BYTES,
+    )?;
 
     if !status.success() {
         let err = String::from_utf8_lossy(&stderr).trim().to_string();
@@ -308,10 +311,7 @@ fn markitdown_status_sync(app: &AppHandle) -> Result<MarkitdownStatus, String> {
     }
 
     let mut cmd = hidden_command(&python);
-    let check = cmd
-        .arg("-c")
-        .arg("import markitdown; print('ok')")
-        .output();
+    let check = cmd.arg("-c").arg("import markitdown; print('ok')").output();
 
     match check {
         Ok(output) if output.status.success() => Ok(MarkitdownStatus {
@@ -487,11 +487,9 @@ pub async fn import_documents(
     paths: Vec<String>,
     parent_path: String,
 ) -> Result<ImportDocumentsResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        import_documents_sync(&app, paths, parent_path)
-    })
-    .await
-    .map_err(|e| format!("Import MarkItDown interrompu : {e}"))?
+    tauri::async_runtime::spawn_blocking(move || import_documents_sync(&app, paths, parent_path))
+        .await
+        .map_err(|e| format!("Import MarkItDown interrompu : {e}"))?
 }
 
 #[cfg(test)]
@@ -533,11 +531,9 @@ mod tests {
 
     #[test]
     fn partial_import_returns_err_when_nothing_created() {
-        let err = finalize_import_documents_outcome(
-            vec![],
-            vec!["manquant.pdf : introuvable".into()],
-        )
-        .unwrap_err();
+        let err =
+            finalize_import_documents_outcome(vec![], vec!["manquant.pdf : introuvable".into()])
+                .unwrap_err();
         assert!(err.contains("Aucun document importé"));
         assert!(err.contains("manquant.pdf"));
     }

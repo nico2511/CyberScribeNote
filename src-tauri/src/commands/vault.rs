@@ -1,11 +1,11 @@
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use crate::fs_util::atomic_write;
 use crate::note_disk::{assert_disk_unchanged, note_file_content_hash, note_file_mtime_ms};
-use crate::vault_history::{
-    list_note_history_entries, migrate_folder_histories, migrate_note_history,
-    push_note_snapshot, read_note_version_content,
-};
 pub use crate::vault_history::NoteHistoryEntry;
+use crate::vault_history::{
+    list_note_history_entries, migrate_folder_histories, migrate_note_history, push_note_snapshot,
+    read_note_version_content,
+};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -63,9 +63,10 @@ pub(crate) fn resolve_path(relative: &str) -> Result<PathBuf, String> {
             if candidate.exists() {
                 Ok(candidate.clone())
             } else {
-                candidate.parent().map(|p| p.to_path_buf()).ok_or_else(|| {
-                    format!("Chemin parent introuvable pour {}", relative)
-                })
+                candidate
+                    .parent()
+                    .map(|p| p.to_path_buf())
+                    .ok_or_else(|| format!("Chemin parent introuvable pour {}", relative))
             }
         })
         .map_err(|e| e.to_string())?;
@@ -116,16 +117,11 @@ fn require_md_extension(relative: &str) -> Result<(), String> {
 fn validate_image_magic(bytes: &[u8], ext: &str) -> Result<(), String> {
     let ok = match ext {
         "png" => {
-            bytes.len() >= 8
-                && bytes[0..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+            bytes.len() >= 8 && bytes[0..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
         }
         "jpg" | "jpeg" => bytes.len() >= 3 && bytes[0..3] == [0xFF, 0xD8, 0xFF],
-        "gif" => {
-            bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a")
-        }
-        "webp" => {
-            bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP"
-        }
+        "gif" => bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a"),
+        "webp" => bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
         "bmp" => bytes.len() >= 2 && &bytes[0..2] == b"BM",
         _ => false,
     };
@@ -149,9 +145,7 @@ fn validate_export_destination(destination: &str) -> Result<PathBuf, String> {
     {
         return Err("L'export doit être un fichier .md.".into());
     }
-    let parent = path
-        .parent()
-        .ok_or("Destination d'export invalide.")?;
+    let parent = path.parent().ok_or("Destination d'export invalide.")?;
     if !parent.is_dir() {
         return Err("Le dossier de destination n'existe pas.".into());
     }
@@ -272,12 +266,10 @@ fn read_dir_recursive(dir: &Path, root: &Path) -> Result<Vec<VaultEntry>, String
         }
     }
 
-    entries.sort_by(|a, b| {
-        match (a.is_dir, b.is_dir) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-        }
+    entries.sort_by(|a, b| match (a.is_dir, b.is_dir) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
     });
 
     Ok(entries)
@@ -328,10 +320,12 @@ pub fn set_vault_path(app: tauri::AppHandle, path: Option<String>) -> Result<Str
                 if !pb.is_absolute() {
                     return Err("Le chemin du vault doit être absolu.".into());
                 }
-                fs::create_dir_all(&pb).map_err(|e| format!("Impossible de créer le dossier : {e}"))?;
+                fs::create_dir_all(&pb)
+                    .map_err(|e| format!("Impossible de créer le dossier : {e}"))?;
                 // Vérifie qu'on peut écrire
                 let probe = pb.join(".cyberscribe-write-test");
-                fs::write(&probe, b"ok").map_err(|e| format!("Dossier non accessible en écriture : {e}"))?;
+                fs::write(&probe, b"ok")
+                    .map_err(|e| format!("Dossier non accessible en écriture : {e}"))?;
                 let _ = fs::remove_file(&probe);
                 cfg.vault_path = Some(trimmed);
             }
@@ -399,19 +393,18 @@ pub fn write_note(
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
 
-    assert_disk_unchanged(&path, expected_content_hash.as_deref(), force.unwrap_or(false))?;
+    assert_disk_unchanged(
+        &path,
+        expected_content_hash.as_deref(),
+        force.unwrap_or(false),
+    )?;
 
     let cfg = crate::commands::config::load_config();
     if cfg.note_history_enabled && path.is_file() {
         if let Ok(prev) = fs::read_to_string(&path) {
             if prev != content {
-                let _ = push_note_snapshot(
-                    &root,
-                    &relative_path,
-                    &prev,
-                    cfg.note_history_max,
-                    false,
-                );
+                let _ =
+                    push_note_snapshot(&root, &relative_path, &prev, cfg.note_history_max, false);
             }
         }
     }
@@ -440,13 +433,7 @@ pub fn restore_note_version(relative_path: String, version_id: String) -> Result
     let path = resolve_path(&relative_path)?;
     if cfg.note_history_enabled && path.is_file() {
         if let Ok(prev) = fs::read_to_string(&path) {
-            let _ = push_note_snapshot(
-                &root,
-                &relative_path,
-                &prev,
-                cfg.note_history_max,
-                true,
-            );
+            let _ = push_note_snapshot(&root, &relative_path, &prev, cfg.note_history_max, true);
         }
     }
     if let Some(parent) = path.parent() {
@@ -720,7 +707,10 @@ pub fn delete_item(relative_path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn move_vault_item(relative_path: String, destination_parent: String) -> Result<String, String> {
+pub fn move_vault_item(
+    relative_path: String,
+    destination_parent: String,
+) -> Result<String, String> {
     let root = ensure_vault()?;
     let source = resolve_path(&relative_path)?;
 
@@ -747,9 +737,13 @@ pub fn move_vault_item(relative_path: String, destination_parent: String) -> Res
 
     if source.is_dir() {
         let source_canon = source.canonicalize().unwrap_or_else(|_| source.clone());
-        let dest_canon = dest_parent.canonicalize().unwrap_or_else(|_| dest_parent.clone());
+        let dest_canon = dest_parent
+            .canonicalize()
+            .unwrap_or_else(|_| dest_parent.clone());
         if dest_canon.starts_with(&source_canon) {
-            return Err("Impossible de déplacer un dossier dans lui-même ou un sous-dossier".into());
+            return Err(
+                "Impossible de déplacer un dossier dans lui-même ou un sous-dossier".into(),
+            );
         }
     }
 
@@ -761,9 +755,7 @@ pub fn move_vault_item(relative_path: String, destination_parent: String) -> Res
     let dest = dest_parent.join(&file_name);
 
     if dest.exists() {
-        return Err(format!(
-            "« {file_name} » existe déjà dans ce dossier"
-        ));
+        return Err(format!("« {file_name} » existe déjà dans ce dossier"));
     }
 
     let was_file = source.is_file();
@@ -1140,18 +1132,12 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("mkdir temp");
 
-        let colliding_name = format!(
-            "img_{}.png",
-            chrono::Local::now().format("%Y%m%d_%H%M%S")
-        );
+        let colliding_name = format!("img_{}.png", chrono::Local::now().format("%Y%m%d_%H%M%S"));
         let path = dir.join(&colliding_name);
         crate::fs_util::atomic_write(&path, b"first-bytes").expect("write first");
         crate::fs_util::atomic_write(&path, b"second-bytes").expect("write second");
 
-        let only = fs::read_dir(&dir)
-            .expect("read_dir")
-            .flatten()
-            .count();
+        let only = fs::read_dir(&dir).expect("read_dir").flatten().count();
         assert_eq!(only, 1, "une seule entrée après collision de nom");
         assert_eq!(
             fs::read(&path).expect("read"),

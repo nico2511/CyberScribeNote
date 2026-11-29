@@ -565,7 +565,10 @@ pub async fn ollama_pull_model(app: AppHandle, model: String) -> Result<(), Stri
         .map_err(|e| format!("Impossible de contacter Ollama : {e}"))?;
 
     if !response.status().is_success() {
-        return Err(format!("Ollama a répondu avec le statut {}", response.status()));
+        return Err(format!(
+            "Ollama a répondu avec le statut {}",
+            response.status()
+        ));
     }
 
     let mut stream = response.bytes_stream();
@@ -648,7 +651,10 @@ pub async fn ollama_delete_model(model: String) -> Result<(), String> {
     if response.status().is_success() {
         Ok(())
     } else {
-        Err(format!("Suppression échouée (statut {})", response.status()))
+        Err(format!(
+            "Suppression échouée (statut {})",
+            response.status()
+        ))
     }
 }
 
@@ -875,7 +881,10 @@ async fn ollama_generate_with(
         .map_err(|e| format!("Ollama inaccessible : {e}"))?;
 
     if !response.status().is_success() {
-        return Err(format!("Ollama a répondu avec le statut {}", response.status()));
+        return Err(format!(
+            "Ollama a répondu avec le statut {}",
+            response.status()
+        ));
     }
 
     let parsed: OllamaResponse = response.json().await.map_err(|e| e.to_string())?;
@@ -997,7 +1006,10 @@ pub async fn ollama_chat_stream(
             .map_err(|e| format!("Ollama inaccessible : {e}"))?;
 
         if !response.status().is_success() {
-            return Err(format!("Ollama a répondu avec le statut {}", response.status()));
+            return Err(format!(
+                "Ollama a répondu avec le statut {}",
+                response.status()
+            ));
         }
 
         read_ollama_ndjson_stream(&app, &request_id, &cancel, response, |json| {
@@ -1075,7 +1087,10 @@ pub async fn ollama_custom_prompt_stream(
             .map_err(|e| format!("Ollama inaccessible : {e}"))?;
 
         if !response.status().is_success() {
-            return Err(format!("Ollama a répondu avec le statut {}", response.status()));
+            return Err(format!(
+                "Ollama a répondu avec le statut {}",
+                response.status()
+            ));
         }
 
         read_ollama_ndjson_stream(&app, &request_id, &cancel, response, |json| {
@@ -1218,11 +1233,7 @@ pub async fn ollama_proactive_suggest(
     let mut parsed = parse_proactive_response(&raw);
     if parsed.suggest {
         if let Some(raw_proposed) = parsed.proposed.take() {
-            let label_l = parsed
-                .label
-                .as_deref()
-                .unwrap_or("")
-                .to_lowercase();
+            let label_l = parsed.label.as_deref().unwrap_or("").to_lowercase();
             // Plus de reformulation proactive : trop de dérive de sens
             if label_l.contains("reform") {
                 parsed.suggest = false;
@@ -1258,9 +1269,7 @@ fn format_note_context(note_context: Option<&str>) -> String {
     let Some(ctx) = note_context.map(str::trim).filter(|c| !c.is_empty()) else {
         return String::new();
     };
-    format!(
-        " Contexte / objectif de la note : {ctx}. Respecte cet objectif dans ta réponse."
-    )
+    format!(" Contexte / objectif de la note : {ctx}. Respecte cet objectif dans ta réponse.")
 }
 
 fn format_rag_block(rag_context: Option<&str>) -> String {
@@ -1313,4 +1322,3 @@ mod tests {
         assert!(!state.cancel("missing"));
     }
 }
-
