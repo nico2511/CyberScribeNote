@@ -1,0 +1,64 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+
+vi.mock("$lib/tauri/api", () => ({
+  invoke: vi.fn(),
+}));
+
+vi.mock("$lib/stores/notifications", () => ({
+  notify: vi.fn(),
+}));
+
+import { invoke } from "$lib/tauri/api";
+import { notify } from "$lib/stores/notifications";
+import { fetchRagContext, isBenignRagError } from "./rag";
+
+describe("isBenignRagError", () => {
+  it("treats missing index as benign", () => {
+    expect(
+      isBenignRagError(
+        "Index RAG absent — lancez « Indexer le vault » dans Réglages.",
+      ),
+    ).toBe(true);
+  });
+
+  it("treats real failures as actionable", () => {
+    expect(isBenignRagError("Ollama embeddings inaccessible : connection refused")).toBe(
+      false,
+    );
+  });
+});
+
+describe("fetchRagContext", () => {
+  beforeEach(() => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(notify).mockReset();
+  });
+
+  it("returns empty for short queries without calling invoke", async () => {
+    const out = await fetchRagContext("court");
+    expect(out).toBe("");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("returns empty on benign missing-index error", async () => {
+    vi.mocked(invoke).mockRejectedValue(
+      "Index RAG absent — lancez « Indexer le vault » dans Réglages.",
+    );
+    const out = await fetchRagContext("requête assez longue pour rag");
+    expect(out).toBe("");
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("notifies on real RAG failures but continues without context", async () => {
+    vi.mocked(invoke).mockRejectedValue("Ollama embeddings inaccessible : timed out");
+    const out = await fetchRagContext("requête assez longue pour rag");
+    expect(out).toBe("");
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: "rag-query-error",
+        kind: "warning",
+        title: "Recherche RAG",
+      }),
+    );
+  });
+});

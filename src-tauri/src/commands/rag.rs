@@ -97,6 +97,14 @@ impl ReindexGuard {
 impl Drop for ReindexGuard {
     fn drop(&mut self) {
         REINDEX_IN_PROGRESS.store(false, Ordering::Release);
+        super::rag_incremental::notify_guard_released();
+    }
+}
+
+pub(crate) fn rag_index_file_exists() -> bool {
+    match index_path() {
+        Ok(p) => p.exists(),
+        Err(_) => false,
     }
 }
 
@@ -251,7 +259,7 @@ fn chunk_text(text: &str) -> Vec<String> {
     chunks
 }
 
-fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -287,6 +295,23 @@ pub(crate) fn remove_note_from_index(index: &mut RagIndex, note_path: &str) -> b
     before != index.notes.len()
 }
 
+/// Retire toutes les notes sous un préfixe de dossier (et le chemin exact s'il est indexé).
+pub(crate) fn remove_notes_with_prefix(index: &mut RagIndex, prefix: &str) -> usize {
+    let p = prefix.trim_end_matches('/');
+    let before = index.notes.len();
+    index.notes.retain(|n| {
+        if n.path == p {
+            return false;
+        }
+        if p.is_empty() {
+            return true;
+        }
+        let needle = format!("{p}/");
+        !n.path.starts_with(&needle)
+    });
+    before - index.notes.len()
+}
+
 fn set_rag_cache(index: &RagIndex, path: &Path, vault_path: &str) {
     let (disk_mtime, disk_len) = index_file_fingerprint(path).unwrap_or((0, 0));
     if let Ok(mut guard) = rag_cache().lock() {
@@ -300,7 +325,7 @@ fn set_rag_cache(index: &RagIndex, path: &Path, vault_path: &str) {
     }
 }
 
-fn load_index_cached() -> Option<RagIndex> {
+pub(crate) fn load_index_cached() -> Option<RagIndex> {
     let path = index_path().ok()?;
     let vault_path = vault_root().ok()?.to_string_lossy().to_string();
     let path_str = path.to_string_lossy().to_string();
@@ -369,7 +394,7 @@ fn save_index_bytes(path: &Path, index: &RagIndex) -> Result<(), String> {
     atomic_write(path, json.as_bytes())
 }
 
-fn save_index(index: &RagIndex) -> Result<(), String> {
+pub(crate) fn save_index(index: &RagIndex) -> Result<(), String> {
     let path = index_path()?;
     save_index_bytes(&path, index)?;
     let vault_path = vault_root()
@@ -434,7 +459,7 @@ fn status_from_index(path: &Path, idx: Option<RagIndex>) -> RagStatus {
     }
 }
 
-async fn build_note_entry(
+pub(crate) async fn build_note_entry(
     client: &reqwest::Client,
     _root: &Path,
     file: &Path,
@@ -716,6 +741,19 @@ mod tests {
         assert!(matches!(second.as_ref(), Err(msg) if msg.contains("déjà en cours")));
         drop(first.unwrap());
         assert!(ReindexGuard::try_acquire().is_ok());
+    }
+
+    #[test]
+    fn remove_notes_with_prefix_strips_folder_tree() {
+        let mut index = sample_index(vec![
+            sample_note("proj/a.md", 1),
+            sample_note("proj/sub/b.md", 2),
+            sample_note("other/c.md", 3),
+        ]);
+        let removed = remove_notes_with_prefix(&mut index, "proj");
+        assert_eq!(removed, 2);
+        assert_eq!(index.notes.len(), 1);
+        assert_eq!(index.notes[0].path, "other/c.md");
     }
 
     #[test]
