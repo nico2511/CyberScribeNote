@@ -13,7 +13,8 @@
     "test:watch": "svelte-kit sync && vitest",
     "test:coverage": "svelte-kit sync && vitest run --coverage",
     "tauri": "tauri",
-    "release:win": "npm run tauri build && powershell -ExecutionPolicy Bypass -File voice/build_sidecar.ps1"
+    "release:win": "npm run tauri build",
+    "release:win:voice": "npm run tauri build && powershell -ExecutionPolicy Bypass -File voice/build_sidecar.ps1"
   },
   "license": "MIT",
   "dependencies": {

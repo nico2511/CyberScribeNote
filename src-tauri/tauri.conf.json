@@ -25,7 +25,7 @@
       "devCsp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' ipc: http://ipc.localhost http://localhost:* ws://localhost:*; img-src 'self' asset: http://asset.localhost blob: data: http://localhost:*",
       "assetProtocol": {
         "enable": true,
-        "scope": ["$DOCUMENT/**"]
+        "scope": []
       }
     }
   },

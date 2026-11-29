@@ -6,6 +6,10 @@ export const aiQueue = $state({
   aiSuggestions: [] as AiSuggestion[],
   proactiveLoading: false,
   companionOpen: false,
+  activeRequestId: null as string | null,
+  streamPreview: "",
+  streamCancelled: false,
+  streamPreviewDone: false,
 });
 
 let aiQuietUntil = 0;
@@ -59,5 +63,9 @@ export function resetAiQueue(): void {
   aiQueue.aiSuggestions = [];
   aiQueue.aiLoading = false;
   aiQueue.proactiveLoading = false;
+  aiQueue.activeRequestId = null;
+  aiQueue.streamPreview = "";
+  aiQueue.streamCancelled = false;
+  aiQueue.streamPreviewDone = false;
   aiQuietUntil = 0;
 }

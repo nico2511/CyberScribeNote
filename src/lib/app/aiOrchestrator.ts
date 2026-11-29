@@ -45,6 +45,7 @@ import type { AiAction, VaultEntry } from "$lib/types";
 import { replaceTextRange, type AiActionRequest, type TextSelection } from "$lib/voice/commands";
 import { formatRelatedAppendix, relatedProposalStaysOnContext } from "$lib/app/relatedAppendix";
 import { runFolderIndexSkill } from "$lib/app/folderIndexSkill";
+import { beginOllamaStream, clearOllamaStream } from "$lib/app/ollamaStream";
 
 export type AiOrchestratorDeps = {
   content: string;
@@ -692,7 +693,10 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
     deps.setStatus(`Prompt custom (${scope}) — en cours…`);
 
     const wantsRag = instructionWantsVaultContext(trimmedInstruction);
-    const result = await invoke<string>("ollama_custom_prompt", {
+    const requestId = crypto.randomUUID();
+    beginOllamaStream(requestId);
+    const result = await invoke<string>("ollama_custom_prompt_stream", {
+      requestId,
       instruction: trimmedInstruction,
       content: targetText,
       model: deps.activeModel,
@@ -703,6 +707,11 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
     });
 
     if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
+
+    if (aiQueue.streamCancelled) {
+      deps.setStatus("Requête IA annulée.");
+      return;
+    }
 
     const proposal = buildAiProposal("custom", targetText, result, trimmedInstruction);
     if (!proposal) {
@@ -727,10 +736,11 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
     });
     deps.setStatus("Suggestion custom prête — appliquez ou ignorez.");
   } catch (e) {
-    if (stillCurrentAiRequest(epoch, pathAtStart)) {
+    if (stillCurrentAiRequest(epoch, pathAtStart) && !aiQueue.streamCancelled) {
       deps.setStatus(`Erreur IA : ${e}`);
     }
   } finally {
+    clearOllamaStream();
     aiQueue.aiLoading = false;
   }
 }

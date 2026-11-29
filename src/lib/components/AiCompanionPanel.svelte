@@ -22,6 +22,8 @@
     type CompanionPanelPos,
     type CompanionPanelSize,
   } from "$lib/stores/companion";
+  import { aiQueue } from "$lib/stores/aiQueue.svelte";
+  import { cancelOllamaStream } from "$lib/app/ollamaStream";
 
   interface Props {
     open: boolean;
@@ -315,14 +317,26 @@
             Cible : <span class="font-medium text-text">{customTargetLabel}</span>
             <span class="block text-[9px]">Ctrl+Entrée envoie le prompt tel quel</span>
           </p>
-          <button
-            type="button"
-            class="btn-accent shrink-0 px-3 py-1.5 text-[10px] disabled:opacity-40"
-            disabled={!customPrompt.trim() || aiLoading || proactiveLoading}
-            onclick={submitCustomPrompt}
-          >
-            Lancer →
-          </button>
+          <div class="flex shrink-0 items-center gap-1">
+            {#if aiLoading && aiQueue.activeRequestId}
+              <button
+                type="button"
+                class="rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-[10px] font-medium text-danger hover:bg-danger/20"
+                aria-label="Annuler la requête IA en cours"
+                onclick={() => void cancelOllamaStream()}
+              >
+                Annuler
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="btn-accent px-3 py-1.5 text-[10px] disabled:opacity-40"
+              disabled={!customPrompt.trim() || aiLoading || proactiveLoading}
+              onclick={submitCustomPrompt}
+            >
+              Lancer →
+            </button>
+          </div>
         </div>
         {#if routedPlan}
           <div class="mt-2 rounded-xl border border-accent-mint/40 bg-accent-mint/10 px-2 py-1.5">
@@ -519,9 +533,18 @@
 
     <div class="space-y-2 px-3 py-2">
       {#if aiLoading || proactiveLoading}
-        <p class="text-xs text-accent-blue">
-          {proactiveLoading ? "Analyse contextuelle…" : "Réflexion en cours…"}
-        </p>
+        <div class="space-y-1.5">
+          <p class="text-xs text-accent-blue">
+            {proactiveLoading ? "Analyse contextuelle…" : "Réflexion en cours…"}
+          </p>
+          {#if aiLoading && aiQueue.streamPreview}
+            <pre
+              class="max-h-32 overflow-y-auto whitespace-pre-wrap rounded-xl border border-accent-lavender/30 bg-surface-muted/60 px-2 py-1.5 font-sans text-[11px] leading-relaxed text-text"
+              aria-live="polite"
+              aria-label="Réponse IA en cours"
+            >{aiQueue.streamPreview}</pre>
+          {/if}
+        </div>
       {:else if proactiveStatus}
         <p class="text-xs text-text-muted">{proactiveStatus}</p>
       {/if}

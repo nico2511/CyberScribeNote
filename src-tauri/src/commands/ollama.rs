@@ -4,8 +4,11 @@ use crate::ollama_sanitize::{is_faithful_enough, parse_proactive_response, sanit
 pub use crate::ollama_sanitize::ProactiveSuggestion;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::process::Command;
-use tauri::{AppHandle, Emitter};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, State};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -141,6 +144,156 @@ fn looks_like_derived_instruction(instruction: &str) -> bool {
 #[derive(Debug, Deserialize)]
 struct OllamaResponse {
     response: String,
+}
+
+#[derive(Debug, Default)]
+pub struct OllamaCancelState {
+    flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
+}
+
+impl OllamaCancelState {
+    pub fn register(&self, request_id: &str) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        self.flags
+            .lock()
+            .expect("ollama cancel state")
+            .insert(request_id.to_string(), Arc::clone(&flag));
+        flag
+    }
+
+    pub fn cancel(&self, request_id: &str) -> bool {
+        let guard = self.flags.lock().expect("ollama cancel state");
+        if let Some(flag) = guard.get(request_id) {
+            flag.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn remove(&self, request_id: &str) {
+        self.flags
+            .lock()
+            .expect("ollama cancel state")
+            .remove(request_id);
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OllamaStreamEvent {
+    pub request_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub chunk: String,
+    pub done: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancelled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OllamaChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Serialize)]
+struct OllamaChatRequest {
+    model: String,
+    messages: Vec<OllamaChatMessage>,
+    stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    system: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    options: Option<OllamaGenOptions>,
+}
+
+fn emit_stream_chunk(app: &AppHandle, request_id: &str, chunk: &str) -> Result<(), String> {
+    app.emit(
+        "ollama:stream-chunk",
+        OllamaStreamEvent {
+            request_id: request_id.to_string(),
+            chunk: chunk.to_string(),
+            done: false,
+            cancelled: None,
+            error: None,
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn emit_stream_done(
+    app: &AppHandle,
+    request_id: &str,
+    cancelled: bool,
+    error: Option<String>,
+) -> Result<(), String> {
+    app.emit(
+        "ollama:stream-done",
+        OllamaStreamEvent {
+            request_id: request_id.to_string(),
+            chunk: String::new(),
+            done: true,
+            cancelled: cancelled.then_some(true),
+            error,
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+async fn read_ollama_ndjson_stream<F>(
+    app: &AppHandle,
+    request_id: &str,
+    cancel: &AtomicBool,
+    response: reqwest::Response,
+    extract_chunk: F,
+) -> Result<String, String>
+where
+    F: Fn(&serde_json::Value) -> Option<String>,
+{
+    let mut stream = response.bytes_stream();
+    let mut buffer = String::new();
+    let mut full = String::new();
+
+    while let Some(chunk) = stream.next().await {
+        if cancel.load(Ordering::Relaxed) {
+            emit_stream_done(app, request_id, true, None)?;
+            return Ok(full.trim().to_string());
+        }
+        let chunk = chunk.map_err(|e| e.to_string())?;
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+
+        while let Some(newline) = buffer.find('\n') {
+            let line: String = buffer.drain(..=newline).collect();
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let json: serde_json::Value =
+                serde_json::from_str(line).map_err(|e| format!("Réponse Ollama invalide : {e}"))?;
+
+            if let Some(err) = json.get("error").and_then(|v| v.as_str()) {
+                emit_stream_done(app, request_id, false, Some(err.to_string()))?;
+                return Err(err.to_string());
+            }
+
+            if let Some(piece) = extract_chunk(&json) {
+                if !piece.is_empty() {
+                    full.push_str(&piece);
+                    emit_stream_chunk(app, request_id, &piece)?;
+                }
+            }
+
+            if json.get("done").and_then(|v| v.as_bool()) == Some(true) {
+                emit_stream_done(app, request_id, false, None)?;
+                return Ok(full.trim().to_string());
+            }
+        }
+    }
+
+    emit_stream_done(app, request_id, false, None)?;
+    Ok(full.trim().to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -729,21 +882,14 @@ async fn ollama_generate_with(
     Ok(parsed.response.trim().to_string())
 }
 
-#[tauri::command]
-pub async fn ollama_custom_prompt(
-    instruction: String,
-    content: String,
-    model: Option<String>,
-    note_context: Option<String>,
-    rag_context: Option<String>,
-) -> Result<String, String> {
-    let instruction = instruction.trim();
-    if instruction.is_empty() {
-        return Err("Le prompt personnalisé est vide.".into());
-    }
-
-    let context_block = format_note_context(note_context.as_deref());
-    let rag_block = format_rag_block(rag_context.as_deref());
+fn build_custom_prompt_text(
+    instruction: &str,
+    content: &str,
+    note_context: Option<&str>,
+    rag_context: Option<&str>,
+) -> String {
+    let context_block = format_note_context(note_context);
+    let rag_block = format_rag_block(rag_context);
     let derived = looks_like_derived_instruction(instruction);
     let format_rules = if looks_like_format_instruction(instruction) {
         "\nRègles Markdown (obligatoires) :\n\
@@ -765,17 +911,185 @@ pub async fn ollama_custom_prompt(
     } else {
         "\nNe remplace pas le texte par un autre document. Conserve le sujet et les informations.\n"
     };
-    let prompt = format!(
+    format!(
         "Tu édites une note existante.{context_block}{rag_block}\n\
          {format_rules}\n\
          Consigne de l'utilisateur :\n{instruction}\n\n\
          Texte à traiter (source unique de vérité) :\n---\n{content}\n---\n\n\
          Réponds uniquement avec le texte transformé, sans introduction ni commentaire."
+    )
+}
+
+#[tauri::command]
+pub async fn ollama_custom_prompt(
+    instruction: String,
+    content: String,
+    model: Option<String>,
+    note_context: Option<String>,
+    rag_context: Option<String>,
+) -> Result<String, String> {
+    let instruction = instruction.trim();
+    if instruction.is_empty() {
+        return Err("Le prompt personnalisé est vide.".into());
+    }
+
+    let prompt = build_custom_prompt_text(
+        instruction,
+        &content,
+        note_context.as_deref(),
+        rag_context.as_deref(),
     );
 
     ollama_generate_with(prompt, model, generate_params("custom"))
         .await
         .map(|raw| sanitize_ai_response(&raw, "custom", &content))
+}
+
+#[tauri::command]
+pub fn ollama_cancel_request(state: State<'_, OllamaCancelState>, request_id: String) -> bool {
+    state.cancel(&request_id)
+}
+
+#[tauri::command]
+pub async fn ollama_chat_stream(
+    app: AppHandle,
+    state: State<'_, OllamaCancelState>,
+    request_id: String,
+    messages: Vec<OllamaChatMessage>,
+    model: Option<String>,
+    system: Option<String>,
+) -> Result<String, String> {
+    if messages.is_empty() {
+        return Err("Aucun message pour le chat.".into());
+    }
+
+    let cancel = state.register(&request_id);
+    let result = async {
+        let config = load_config();
+        let host = config.ollama_host.trim_end_matches('/').to_string();
+        let prompt_len: usize = messages.iter().map(|m| m.content.len()).sum();
+        let client = reqwest::Client::builder()
+            .timeout(http_timeout_for_prompt(prompt_len))
+            .build()
+            .map_err(|e| e.to_string())?;
+
+        let model = model.unwrap_or(config.selected_model);
+        let num_ctx = context_window_for_prompt(prompt_len);
+        let body = OllamaChatRequest {
+            model,
+            messages,
+            stream: true,
+            system,
+            options: Some(OllamaGenOptions {
+                temperature: 0.2,
+                top_p: Some(0.9),
+                num_ctx: Some(num_ctx),
+                num_predict: Some(4096),
+                repeat_penalty: Some(1.1),
+            }),
+        };
+
+        let response = client
+            .post(format!("{host}/api/chat"))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("Ollama inaccessible : {e}"))?;
+
+        if !response.status().is_success() {
+            return Err(format!("Ollama a répondu avec le statut {}", response.status()));
+        }
+
+        read_ollama_ndjson_stream(&app, &request_id, &cancel, response, |json| {
+            json.get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(|c| c.as_str())
+                .map(|s| s.to_string())
+        })
+        .await
+    }
+    .await;
+
+    state.remove(&request_id);
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn ollama_custom_prompt_stream(
+    app: AppHandle,
+    state: State<'_, OllamaCancelState>,
+    request_id: String,
+    instruction: String,
+    content: String,
+    model: Option<String>,
+    note_context: Option<String>,
+    rag_context: Option<String>,
+) -> Result<String, String> {
+    let instruction = instruction.trim();
+    if instruction.is_empty() {
+        return Err("Le prompt personnalisé est vide.".into());
+    }
+
+    let cancel = state.register(&request_id);
+    let content_for_sanitize = content.clone();
+    let prompt = build_custom_prompt_text(
+        instruction,
+        &content,
+        note_context.as_deref(),
+        rag_context.as_deref(),
+    );
+    let params = generate_params("custom");
+
+    let result = async {
+        let config = load_config();
+        let host = config.ollama_host.trim_end_matches('/').to_string();
+        let prompt_len = prompt.len();
+        let client = reqwest::Client::builder()
+            .timeout(http_timeout_for_prompt(prompt_len))
+            .build()
+            .map_err(|e| e.to_string())?;
+
+        let model = model.unwrap_or(config.selected_model);
+        let num_ctx = context_window_for_prompt(prompt_len);
+
+        let body = OllamaRequest {
+            model,
+            prompt,
+            stream: true,
+            system: params.system,
+            options: Some(OllamaGenOptions {
+                temperature: params.temperature,
+                top_p: Some(0.9),
+                num_ctx: Some(num_ctx),
+                num_predict: params.num_predict,
+                repeat_penalty: params.repeat_penalty,
+            }),
+        };
+
+        let response = client
+            .post(format!("{host}/api/generate"))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("Ollama inaccessible : {e}"))?;
+
+        if !response.status().is_success() {
+            return Err(format!("Ollama a répondu avec le statut {}", response.status()));
+        }
+
+        read_ollama_ndjson_stream(&app, &request_id, &cancel, response, |json| {
+            json.get("response")
+                .and_then(|r| r.as_str())
+                .map(|s| s.to_string())
+        })
+        .await
+        .map(|raw| sanitize_ai_response(&raw, "custom", &content_for_sanitize))
+    }
+    .await;
+
+    state.remove(&request_id);
+    result
 }
 
 #[tauri::command]
@@ -986,6 +1300,17 @@ mod tests {
         assert_eq!(context_window_for_prompt(1000), 8192);
         assert!(context_window_for_prompt(60_000) > 8192);
         assert_eq!(context_window_for_prompt(200_000), 32768);
+    }
+
+    #[test]
+    fn cancel_flag_stops_registered_request() {
+        use std::sync::atomic::Ordering;
+        let state = super::OllamaCancelState::default();
+        let flag = state.register("req-1");
+        assert!(!flag.load(Ordering::Relaxed));
+        assert!(state.cancel("req-1"));
+        assert!(flag.load(Ordering::Relaxed));
+        assert!(!state.cancel("missing"));
     }
 }
 
