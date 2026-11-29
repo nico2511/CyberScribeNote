@@ -1,8 +1,14 @@
 import { marked } from "marked";
 import TurndownService from "turndown";
+import { gfm } from "turndown-plugin-gfm";
 import { noteBodyRange } from "$lib/note/frontmatter";
 import { resolveMediaUrl } from "$lib/vault/media";
-import { escapeHtml, sanitizeTipTapHtml } from "$lib/markdown/sanitize";
+import {
+  escapeHtml,
+  isSafeAlignmentHtml,
+  isSafeEditorImageHtml,
+  sanitizeTipTapHtml,
+} from "$lib/markdown/sanitize";
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -32,9 +38,34 @@ marked.use({
     },
   ],
   renderer: {
-    /** HTML brut interdit : affiché échappé, puis filtré par DOMPurify. */
+    /** HTML brut interdit sauf blocs d'alignement sûrs (filtrés ensuite par DOMPurify). */
     html({ text }) {
+      const trimmed = text.trim();
+      if (isSafeAlignmentHtml(trimmed) || isSafeEditorImageHtml(trimmed)) return trimmed;
       return escapeHtml(text);
+    },
+    list(token) {
+      const hasTasks = token.items.some((item) => item.task);
+      if (hasTasks && !token.ordered) {
+        const body = token.items.map((item) => this.listitem(item)).join("");
+        return `<ul data-type="taskList">\n${body}</ul>\n`;
+      }
+      const tag = token.ordered ? "ol" : "ul";
+      const start =
+        token.ordered && token.start !== 1 && token.start !== ""
+          ? ` start="${token.start}"`
+          : "";
+      const body = token.items.map((item) => this.listitem(item)).join("");
+      return `<${tag}${start}>\n${body}</${tag}>\n`;
+    },
+    listitem(token) {
+      if (token.task) {
+        const content = this.parser.parse(token.tokens, !!token.loose);
+        const checked = token.checked ? "true" : "false";
+        return `<li data-type="taskItem" data-checked="${checked}">${content}</li>\n`;
+      }
+      const content = this.parser.parse(token.tokens, !!token.loose);
+      return `<li>${content}</li>\n`;
     },
   },
   hooks: {
@@ -50,6 +81,29 @@ const turndown = new TurndownService({
   bulletListMarker: "-",
   emDelimiter: "*",
 });
+
+turndown.use(gfm);
+
+turndown.escape = (content: string) =>
+  content
+    .replace(/\\/g, "\\\\")
+    .replace(/\*/g, "\\*")
+    .replace(/^#/gm, "\\#")
+    .replace(/^(\d+)\. /gm, "$1\\. ")
+    .replace(/^-/gm, "\\-")
+    .replace(/`/g, "\\`")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\[/g, "\\[")
+    .replace(/\]/g, "\\]")
+    .replace(/_/g, (ch, offset, string) => {
+      const before = string[offset - 1];
+      const after = string[offset + 1];
+      if (before && after && /[\w]/.test(before) && /[\w]/.test(after)) {
+        return ch;
+      }
+      return "\\_";
+    });
 
 turndown.addRule("emptyParagraph", {
   filter: (node) => {
