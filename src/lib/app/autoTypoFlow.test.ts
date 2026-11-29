@@ -54,7 +54,7 @@ describe("canApplyAutoTypoAiCorrection", () => {
 
 describe("runBatchAutoTypoFix — course asynchrone IA", () => {
   let releaseOllama!: () => void;
-  let ollamaCalled: ReturnType<typeof vi.fn>;
+  let ollamaCalled: ReturnType<typeof vi.fn<() => void>>;
 
   beforeEach(() => {
     resetInvokeImpl();
@@ -65,7 +65,7 @@ describe("runBatchAutoTypoFix — course asynchrone IA", () => {
     noteSession.aiEpoch = 1;
     noteSession.dirty = false;
 
-    vi.spyOn(autoTypo, "autoFixAllTypoLines").mockImplementation((content, caret) => ({
+    vi.spyOn(autoTypo, "autoFixAllTypoLines").mockImplementation((content, caret = 0) => ({
       content,
       count: 0,
       caret,
@@ -79,7 +79,7 @@ describe("runBatchAutoTypoFix — course asynchrone IA", () => {
     const ollamaPending = new Promise<void>((resolve) => {
       releaseOllama = resolve;
     });
-    ollamaCalled = vi.fn();
+    ollamaCalled = vi.fn<() => void>();
 
     setInvokeImpl((async (cmd) => {
       if (cmd !== "ollama_transform_note") throw new Error(cmd);

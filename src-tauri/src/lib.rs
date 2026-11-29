@@ -52,7 +52,7 @@ pub fn run() {
             if let Err(e) = commands::vault::register_vault_asset_scope(app.handle()) {
                 eprintln!("Asset scope vault: {e}");
             }
-            if let Err(e) = setup_voice(&app.handle()) {
+            if let Err(e) = setup_voice(app.handle()) {
                 eprintln!("Voice setup: {e}");
             }
             Ok(())

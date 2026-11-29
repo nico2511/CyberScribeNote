@@ -150,7 +150,7 @@ fn excerpt(body: &str) -> Option<String> {
         .rsplit_once(' ')
         .map(|(head, _)| head)
         .unwrap_or(cut.as_str());
-    let cut = cut.trim_end_matches(|c: char| matches!(c, ' ' | ',' | ';' | ':'));
+    let cut = cut.trim_end_matches([' ', ',', ';', ':']);
     Some(format!("{cut}…"))
 }
 

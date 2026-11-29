@@ -193,7 +193,7 @@ fn apply_retention_policy(dir: &Path, max_versions: u32) -> Result<(), String> {
     }
     files.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
 
-    let keep_n = (max_versions as usize).max(1).min(NOTE_HISTORY_HARD_CAP);
+    let keep_n = (max_versions as usize).clamp(1, NOTE_HISTORY_HARD_CAP);
     let max_age = Duration::days(NOTE_HISTORY_MAX_AGE_DAYS);
     let now = Local::now();
 
@@ -262,6 +262,7 @@ pub fn push_note_snapshot(
     apply_retention_policy(&dir, max_versions)
 }
 
+#[expect(dead_code)]
 pub fn remove_history_tree(root: &Path, relative_path: &str) {
     let hist = resolve_history_dir(root, relative_path);
     if hist.is_dir() {
