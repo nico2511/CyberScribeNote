@@ -2,6 +2,7 @@ import { invoke } from "$lib/tauri/api";
 import { ensureVisibleContextBlock, touchUpdatedDate } from "$lib/note/frontmatter";
 import { repairCorruptedWikilinkMarkdown } from "$lib/markdown/bridge";
 import { notify } from "$lib/stores/notifications";
+import type { NoteDiskFingerprint } from "$lib/types";
 
 export const noteSession = $state({
   selectedPath: null as string | null,
@@ -10,6 +11,8 @@ export const noteSession = $state({
   dirty: false,
   saving: false,
   saveFailed: false,
+  externalConflict: false,
+  diskContentHash: null as string | null,
   aiEpoch: 0,
   noteOpenedAt: 0,
 });
@@ -21,19 +24,54 @@ function saveErrorMessage(err: unknown): string {
   return "Impossible d'enregistrer la note sur le disque.";
 }
 
-export async function persistNote(path: string, body: string): Promise<void> {
+function isConflictError(err: unknown): boolean {
+  const msg = saveErrorMessage(err);
+  return msg.includes("CONFLICT:");
+}
+
+async function refreshDiskFingerprint(path: string): Promise<void> {
+  const fp = await invoke<NoteDiskFingerprint>("get_note_fingerprint", { relativePath: path });
+  noteSession.diskContentHash = fp.contentHash;
+}
+
+export async function persistNote(
+  path: string,
+  body: string,
+  options?: { force?: boolean },
+): Promise<void> {
   noteSession.saving = true;
   try {
     const clean = repairCorruptedWikilinkMarkdown(body);
     const stamped = touchUpdatedDate(clean);
-    await invoke("write_note", { relativePath: path, content: stamped });
+    const force = options?.force === true;
+    await invoke("write_note", {
+      relativePath: path,
+      content: stamped,
+      expectedContentHash: force ? null : noteSession.diskContentHash,
+      force,
+    });
     noteSession.savedContent = stamped;
     noteSession.dirty = false;
     noteSession.saveFailed = false;
+    noteSession.externalConflict = false;
+    await refreshDiskFingerprint(path);
     if (noteSession.selectedPath === path && stamped !== noteSession.content) {
       noteSession.content = stamped;
     }
   } catch (err) {
+    if (isConflictError(err)) {
+      noteSession.externalConflict = true;
+      noteSession.saveFailed = true;
+      noteSession.dirty = true;
+      notify({
+        kind: "warning",
+        title: "Modification externe détectée",
+        message:
+          "Un autre programme a changé ce fichier sur le disque. Rechargez depuis le disque ou forcez l'enregistrement.",
+        key: "note-external-conflict",
+      });
+      return;
+    }
     noteSession.saveFailed = true;
     noteSession.dirty = true;
     notify({
@@ -46,6 +84,22 @@ export async function persistNote(path: string, body: string): Promise<void> {
   } finally {
     noteSession.saving = false;
   }
+}
+
+export async function reloadNoteFromDisk(path: string): Promise<void> {
+  const raw = await invoke<string>("read_note", { relativePath: path });
+  noteSession.content = ensureVisibleContextBlock(repairCorruptedWikilinkMarkdown(raw));
+  noteSession.savedContent = noteSession.content;
+  noteSession.dirty = false;
+  noteSession.externalConflict = false;
+  noteSession.saveFailed = false;
+  await refreshDiskFingerprint(path);
+}
+
+export async function forceSaveCurrentNote(): Promise<void> {
+  const path = noteSession.selectedPath;
+  if (!path) return;
+  await persistNote(path, noteSession.content, { force: true });
 }
 
 export async function loadNote(
@@ -68,6 +122,9 @@ export async function loadNote(
   noteSession.content = ensureVisibleContextBlock(repairCorruptedWikilinkMarkdown(raw));
   noteSession.savedContent = noteSession.content;
   noteSession.dirty = false;
+  noteSession.externalConflict = false;
+  noteSession.saveFailed = false;
+  await refreshDiskFingerprint(path);
 
   if (noteSession.content !== raw) {
     await persistNote(path, noteSession.content);
@@ -125,4 +182,6 @@ export function resetNoteSession(): void {
   noteSession.dirty = false;
   noteSession.saving = false;
   noteSession.saveFailed = false;
+  noteSession.externalConflict = false;
+  noteSession.diskContentHash = null;
 }

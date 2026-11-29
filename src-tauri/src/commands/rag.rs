@@ -147,13 +147,7 @@ fn note_title(path: &str, content: &str) -> String {
 }
 
 fn strip_frontmatter(content: &str) -> String {
-    if !content.starts_with("---") {
-        return content.to_string();
-    }
-    if let Some(end) = content[3..].find("---") {
-        return content[end + 6..].trim_start().to_string();
-    }
-    content.to_string()
+    crate::frontmatter::strip_yaml_frontmatter(content)
 }
 
 fn chunk_text(text: &str) -> Vec<String> {

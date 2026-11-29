@@ -11,6 +11,11 @@ export interface SearchResult {
   snippet: string;
 }
 
+export interface NoteDiskFingerprint {
+  contentHash: string;
+  mtimeMs: number;
+}
+
 export interface OllamaStatus {
   available: boolean;
   models: string[];

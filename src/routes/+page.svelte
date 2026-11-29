@@ -77,6 +77,8 @@
     noteSession,
     loadNote as loadNoteFromStore,
     persistNote,
+    reloadNoteFromDisk,
+    forceSaveCurrentNote,
     flushPendingNoteSave,
     scheduleNoteAutoSave,
     noteContentChange,
@@ -802,6 +804,10 @@
         dirty={noteSession.dirty}
         saving={noteSession.saving}
         saveFailed={noteSession.saveFailed}
+        externalConflict={noteSession.externalConflict}
+        onReloadFromDisk={() =>
+          noteSession.selectedPath && reloadNoteFromDisk(noteSession.selectedPath)}
+        onForceSave={() => forceSaveCurrentNote()}
         ollamaAvailable={ollamaSession.status.available}
         aiLoading={aiQueue.aiLoading}
         companionOpen={aiQueue.companionOpen}
