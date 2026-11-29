@@ -5,10 +5,8 @@ import { finalizeCorrection } from "$lib/ai/localCorrect";
 import { isFaithfulCorrection } from "$lib/ai/faithful";
 import { hasMeaningfulDiff } from "$lib/ai/textDiff";
 import { scanBodyTypoLines, bodyHasTypoLines } from "$lib/note/scanTypos";
-import { mapCaretThroughReplace } from "$lib/note/caret";
-import { replaceTextRange } from "$lib/voice/commands";
 import type { ParagraphSpan } from "$lib/note/paragraph";
-import { aiQueue } from "$lib/stores/aiQueue.svelte";
+import { aiQueue, pushSuggestion, stillCurrentAiRequest } from "$lib/stores/aiQueue.svelte";
 import { noteSession, persistNote } from "$lib/stores/noteSession.svelte";
 import { voiceSession } from "$lib/stores/voiceSession.svelte";
 
@@ -30,6 +28,18 @@ export type AutoTypoFlowDeps = {
 let busy = false;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** Garde-fous avant d'appliquer ou de proposer une correction IA asynchrone. */
+export function canApplyAutoTypoAiCorrection(
+  epochAtStart: number,
+  pathAtStart: string | null,
+  spanStart: number,
+  spanEnd: number,
+  lineTextAtStart: string,
+): boolean {
+  if (!stillCurrentAiRequest(epochAtStart, pathAtStart)) return false;
+  return noteSession.content.slice(spanStart, spanEnd) === lineTextAtStart;
+}
+
 export function createAutoTypoNotice(showStatus: (msg: string) => void, getStatus: () => string) {
   return (detail: string) => {
     showStatus(detail);
@@ -40,38 +50,21 @@ export function createAutoTypoNotice(showStatus: (msg: string) => void, getStatu
   };
 }
 
-function applyResult(
-  deps: AutoTypoFlowDeps,
-  next: string,
-  editStart: number,
-  editEnd: number,
-  replacementLen: number,
-  message: string,
-) {
-  const caret = mapCaretThroughReplace(deps.getLastCaret(), editStart, editEnd, replacementLen);
-  noteSession.content = next;
-  deps.setLastCaret(caret);
-  deps.setEditorCursor(caret);
-  noteSession.dirty = next !== noteSession.savedContent;
-  deps.scheduleAutoSave();
-  if (noteSession.selectedPath && noteSession.dirty) void persistNote(noteSession.selectedPath, next);
-  deps.scheduleFullTypoScan(800);
-  deps.scheduleNoteScan(8000);
-  deps.showNotice(message);
-}
-
 async function tryAiAutoTypoFix(
   deps: AutoTypoFlowDeps,
   span: ParagraphSpan,
   baseContent?: string,
 ): Promise<boolean> {
-  if (busy || !deps.enabled) return false;
+  if (!deps.enabled) return false;
 
   const body = baseContent ?? noteSession.content;
   const lineText = body.slice(span.start, span.end);
   if (!lineNeedsAiTypoFix(lineText)) return false;
 
-  busy = true;
+  const epochAtStart = noteSession.aiEpoch;
+  const pathAtStart = noteSession.selectedPath;
+  const lineTextAtStart = lineText;
+
   try {
     if (!deps.ollamaAvailable) {
       const ok = await deps.ensureOllamaRunning(true);
@@ -98,15 +91,26 @@ async function tryAiAutoTypoFix(
       })();
     if (!proposal) return false;
 
-    const next = replaceTextRange(body, span.start, span.end, proposal);
-    if (next === body) return false;
+    if (
+      !canApplyAutoTypoAiCorrection(epochAtStart, pathAtStart, span.start, span.end, lineTextAtStart)
+    ) {
+      return false;
+    }
 
-    applyResult(deps, next, span.start, span.end, proposal.length, "✓ Fautes corrigées (analyse de la phrase)");
+    pushSuggestion({
+      action: "correct",
+      label: "Correction orthographique",
+      scope: "passage fautif",
+      source: "proactive",
+      proposedText: proposal,
+      originalText: lineTextAtStart,
+      notePath: pathAtStart ?? undefined,
+      selection: { start: span.start, end: span.end, text: lineTextAtStart },
+    });
+    deps.showNotice("Correction proposée — appliquez ou ignorez.");
     return true;
   } catch {
     return false;
-  } finally {
-    busy = false;
   }
 }
 
@@ -123,8 +127,10 @@ async function runAiTypoFixPass(deps: AutoTypoFlowDeps, baseContent?: string): P
 
     const line = lines[0];
     const text = body.slice(line.start, line.end);
+    const contentBeforeAi = noteSession.content;
     const applied = await tryAiAutoTypoFix(deps, { ...line, text }, body);
     if (!applied) break;
+    if (noteSession.content === contentBeforeAi) break;
     baseContent = noteSession.content;
   }
 }
@@ -133,6 +139,9 @@ export async function runBatchAutoTypoFix(deps: AutoTypoFlowDeps): Promise<void>
   if (!deps.enabled || !noteSession.selectedPath || busy) return;
   if (voiceSession.status.recording || voiceSession.status.transcribing) return;
   busy = true;
+
+  const epochAtStart = noteSession.aiEpoch;
+  const pathAtStart = noteSession.selectedPath;
 
   try {
     aiQueue.aiSuggestions = aiQueue.aiSuggestions.filter(
@@ -144,6 +153,7 @@ export async function runBatchAutoTypoFix(deps: AutoTypoFlowDeps): Promise<void>
     const { content: next, count, caret } = autoFixAllTypoLines(noteSession.content, caretBefore);
     let working = noteSession.content;
     if (count > 0 && next !== before) {
+      if (!stillCurrentAiRequest(epochAtStart, pathAtStart)) return;
       working = next;
       noteSession.content = next;
       deps.setLastCaret(caret);

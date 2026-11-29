@@ -35,9 +35,8 @@ export function saveProactiveEnabled(enabled: boolean) {
 
 /** Correction automatique des fautes (locale, sans Ollama). */
 export function loadAutoTypoFixEnabled(): boolean {
-  if (typeof localStorage === "undefined") return true;
-  const raw = localStorage.getItem(AUTO_TYPO_KEY);
-  return raw === null ? true : raw === "1";
+  if (typeof localStorage === "undefined") return false;
+  return localStorage.getItem(AUTO_TYPO_KEY) === "1";
 }
 
 export function saveAutoTypoFixEnabled(enabled: boolean) {
