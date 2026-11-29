@@ -74,6 +74,9 @@ describe("noteSession", () => {
           wrote = (args as { content: string }).content;
           return undefined;
         }
+        if (cmd === "get_note_fingerprint") {
+          return { contentHash: "after-save", mtimeMs: 2 };
+        }
         throw new Error(cmd);
       }) as typeof tauriInvoke,
     );
@@ -100,6 +103,9 @@ describe("noteSession", () => {
           expect(args).toEqual({ relativePath: "notes/x.md" });
           return "# Title\n\nBody";
         }
+        if (cmd === "get_note_fingerprint") {
+          return { contentHash: "abc", mtimeMs: 1 };
+        }
         if (cmd === "write_note") return undefined;
         throw new Error(cmd);
       }) as typeof tauriInvoke,
@@ -109,5 +115,25 @@ describe("noteSession", () => {
     expect(noteSession.selectedPath).toBe("notes/x.md");
     expect(noteSession.content).toContain("Body");
     expect(noteSession.dirty).toBe(false);
+    expect(noteSession.diskContentHash).toBe("abc");
+  });
+
+  it("persistNote marks external conflict without throwing", async () => {
+    vi.spyOn(notifications, "notify").mockReturnValue("toast-conflict");
+    setInvokeImpl(
+      (async (cmd) => {
+        if (cmd === "write_note") {
+          throw new Error("CONFLICT: fichier modifié");
+        }
+        throw new Error(cmd);
+      }) as typeof tauriInvoke,
+    );
+    noteSession.diskContentHash = "stale";
+    noteSession.selectedPath = "n.md";
+    noteSession.content = "local";
+    await persistNote("n.md", "local");
+    expect(noteSession.externalConflict).toBe(true);
+    expect(noteSession.saveFailed).toBe(true);
+    expect(noteSession.dirty).toBe(true);
   });
 });

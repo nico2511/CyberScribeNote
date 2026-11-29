@@ -1,5 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use crate::fs_util::atomic_write;
+use crate::note_disk::{assert_disk_unchanged, note_file_content_hash, note_file_mtime_ms};
 use crate::vault_history::{
     list_note_history_entries, migrate_folder_histories, migrate_note_history,
     push_note_snapshot, read_note_version_content,
@@ -364,8 +365,33 @@ pub fn read_note(relative_path: String) -> Result<String, String> {
     fs::read_to_string(&path).map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteDiskFingerprint {
+    pub content_hash: String,
+    pub mtime_ms: u64,
+}
+
 #[tauri::command]
-pub fn write_note(relative_path: String, content: String) -> Result<(), String> {
+pub fn get_note_fingerprint(relative_path: String) -> Result<NoteDiskFingerprint, String> {
+    require_md_extension(&relative_path)?;
+    let path = resolve_path(&relative_path)?;
+    if !path.is_file() {
+        return Err("Ce n'est pas un fichier".into());
+    }
+    Ok(NoteDiskFingerprint {
+        content_hash: note_file_content_hash(&path)?,
+        mtime_ms: note_file_mtime_ms(&path)?,
+    })
+}
+
+#[tauri::command]
+pub fn write_note(
+    relative_path: String,
+    content: String,
+    expected_content_hash: Option<String>,
+    force: Option<bool>,
+) -> Result<(), String> {
     require_md_extension(&relative_path)?;
     let root = ensure_vault()?;
     let path = resolve_path(&relative_path)?;
@@ -373,11 +399,19 @@ pub fn write_note(relative_path: String, content: String) -> Result<(), String> 
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
 
+    assert_disk_unchanged(&path, expected_content_hash.as_deref(), force.unwrap_or(false))?;
+
     let cfg = crate::commands::config::load_config();
     if cfg.note_history_enabled && path.is_file() {
         if let Ok(prev) = fs::read_to_string(&path) {
             if prev != content {
-                let _ = push_note_snapshot(&root, &relative_path, &prev, cfg.note_history_max);
+                let _ = push_note_snapshot(
+                    &root,
+                    &relative_path,
+                    &prev,
+                    cfg.note_history_max,
+                    false,
+                );
             }
         }
     }
@@ -406,7 +440,13 @@ pub fn restore_note_version(relative_path: String, version_id: String) -> Result
     let path = resolve_path(&relative_path)?;
     if cfg.note_history_enabled && path.is_file() {
         if let Ok(prev) = fs::read_to_string(&path) {
-            let _ = push_note_snapshot(&root, &relative_path, &prev, cfg.note_history_max);
+            let _ = push_note_snapshot(
+                &root,
+                &relative_path,
+                &prev,
+                cfg.note_history_max,
+                true,
+            );
         }
     }
     if let Some(parent) = path.parent() {
@@ -1204,7 +1244,7 @@ mod vault_note_lifecycle_tests {
         let rel = "note.md";
         let note = root.join(rel);
         fs::write(&note, "# Titre\n").unwrap();
-        push_note_snapshot(&root, rel, "v1", 10).unwrap();
+        push_note_snapshot(&root, rel, "v1", 10, true).unwrap();
         assert!(resolve_history_dir(&root, rel).is_dir());
 
         delete_vault_md_note(&root, &note, rel, mock_trash_delete).unwrap();
@@ -1225,7 +1265,7 @@ mod vault_note_lifecycle_tests {
         let source = root.join(old_rel);
         let dest = root.join(new_rel);
         fs::write(&source, "# A\n").unwrap();
-        push_note_snapshot(&root, old_rel, "snap", 10).unwrap();
+        push_note_snapshot(&root, old_rel, "snap", 10, true).unwrap();
         let old_key = history_key(old_rel);
 
         let err = rename_vault_md_note(&root, &source, &dest, old_rel, new_rel);
@@ -1246,7 +1286,7 @@ mod vault_note_lifecycle_tests {
         let source = root.join(old_rel);
         let dest = root.join(new_rel);
         fs::write(&source, "# Old\n").unwrap();
-        push_note_snapshot(&root, old_rel, "snap", 10).unwrap();
+        push_note_snapshot(&root, old_rel, "snap", 10, true).unwrap();
         let old_key = history_key(old_rel);
         let new_key = history_key(new_rel);
 
