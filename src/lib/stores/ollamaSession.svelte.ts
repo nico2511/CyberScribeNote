@@ -1,4 +1,5 @@
 import { invoke } from "$lib/tauri/api";
+import { isChatModelInstalled } from "$lib/ai/ollamaModels";
 import type { OllamaDetect, OllamaStatus } from "$lib/types";
 
 const defaultStatus = (): OllamaStatus => ({
@@ -85,4 +86,10 @@ export async function ensureOllamaRunning(
 export function activeOllamaModel(): string {
   const s = ollamaSession.status;
   return s.selectedModel || s.models[0] || "llama3.2";
+}
+
+export function activeChatModelMissing(): boolean {
+  const s = ollamaSession.status;
+  if (!s.available || !s.selectedModel.trim()) return false;
+  return !isChatModelInstalled(s.selectedModel, s.models);
 }

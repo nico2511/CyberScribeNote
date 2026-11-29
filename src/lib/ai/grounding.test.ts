@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   instructionIsDerivedOutput,
   instructionRequiresFidelity,
+  instructionSkillMode,
   instructionWantsVaultContext,
   isGroundedTransform,
 } from "./grounding";
@@ -94,6 +95,13 @@ describe("instruction helpers", () => {
   it("detects explicit vault context requests", () => {
     expect(instructionWantsVaultContext("croise avec mes autres notes")).toBe(true);
     expect(instructionWantsVaultContext("Répare le markdown")).toBe(false);
+  });
+
+  it("maps free-form instructions to skill modes", () => {
+    expect(instructionSkillMode("Extrais tous les liens")).toBe("derive");
+    expect(instructionSkillMode("Structurer le markdown")).toBe("format");
+    expect(instructionSkillMode("Rédige un template daily")).toBe("generate");
+    expect(instructionSkillMode("Raccourcis en deux phrases")).toBe("transform");
   });
 });
 

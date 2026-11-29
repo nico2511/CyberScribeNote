@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, State};
 
 #[cfg(windows)]
@@ -95,52 +95,150 @@ fn generate_params(kind: &str) -> GenerateParams {
     }
 }
 
-fn looks_like_format_instruction(instruction: &str) -> bool {
-    let t = instruction.to_lowercase();
-    [
-        "markdown",
-        "balise",
-        "interprete",
-        "interprète",
-        "mise en forme",
-        "mettre en forme",
-        "formater",
-        "formatage",
-        "outline",
-        "table des",
-        "wikilink",
-        "titre",
-        "bloc de code",
-        "code fence",
-        "docker",
-        "compose",
-    ]
-    .iter()
-    .any(|k| t.contains(k))
+const DEFAULT_MODEL_CONTEXT_CAP: u32 = 32_768;
+
+fn model_context_cache() -> &'static Mutex<HashMap<String, u32>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Extract / list / rewrite-as-derived-output — must not force "keep whole document".
-fn looks_like_derived_instruction(instruction: &str) -> bool {
-    let t = instruction.to_lowercase();
-    [
-        "extrais",
-        "extraire",
-        "extraction",
-        "liste de",
-        "liste des",
-        "sous forme de liste",
-        "en liste",
-        "tous les liens",
-        "toutes les urls",
-        "toutes les url",
-        "tous les url",
-        "extract all",
-        "list all",
-        "as a list",
-        "bullet list",
-    ]
-    .iter()
-    .any(|k| t.contains(k))
+fn context_tier_for_prompt(prompt_len: usize) -> u32 {
+    let approx_tokens = (prompt_len / 3).max(2048) as u32;
+    if approx_tokens <= 8_192 {
+        8_192
+    } else if approx_tokens <= 16_384 {
+        16_384
+    } else {
+        32_768
+    }
+}
+
+fn context_window_for_prompt(prompt_len: usize, model_cap: u32) -> u32 {
+    context_tier_for_prompt(prompt_len).min(model_cap.max(8_192))
+}
+
+fn extract_context_length_from_show(body: &serde_json::Value) -> Option<u32> {
+    if let Some(info) = body.get("model_info").and_then(|v| v.as_object()) {
+        for (key, value) in info {
+            if key.ends_with(".context_length") || key.contains("context_length") {
+                if let Some(n) = value.as_u64().filter(|&n| n > 0) {
+                    return Some(n.min(u32::MAX as u64) as u32);
+                }
+            }
+        }
+    }
+    body.get("parameters")
+        .and_then(|v| v.as_str())
+        .and_then(|params| {
+            for part in params.split_whitespace() {
+                let rest = part
+                    .strip_prefix("num_ctx")
+                    .or_else(|| part.strip_prefix("num-ctx"))?;
+                let num = rest.trim_start_matches('=').trim();
+                if let Ok(n) = num.parse::<u32>() {
+                    if n > 0 {
+                        return Some(n);
+                    }
+                }
+            }
+            None
+        })
+}
+
+async fn model_context_cap(client: &reqwest::Client, host: &str, model: &str) -> u32 {
+    {
+        let cache = model_context_cache().lock().expect("model ctx cache");
+        if let Some(&cap) = cache.get(model) {
+            return cap;
+        }
+    }
+
+    let mut cap = DEFAULT_MODEL_CONTEXT_CAP;
+    if let Ok(resp) = client
+        .post(format!("{host}/api/show"))
+        .json(&serde_json::json!({ "name": model }))
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(body) = resp.json::<serde_json::Value>().await {
+                if let Some(n) = extract_context_length_from_show(&body) {
+                    cap = n;
+                }
+            }
+        }
+    }
+    let cap = cap.clamp(8_192, 262_144);
+
+    model_context_cache()
+        .lock()
+        .expect("model ctx cache")
+        .insert(model.to_string(), cap);
+    cap
+}
+
+async fn resolve_num_ctx(
+    client: &reqwest::Client,
+    host: &str,
+    model: &str,
+    prompt_len: usize,
+) -> u32 {
+    let cap = model_context_cap(client, host, model).await;
+    context_window_for_prompt(prompt_len, cap)
+}
+
+fn format_ollama_http_error(status: u16, body: &str) -> String {
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Some(err) = json.get("error").and_then(|v| v.as_str()) {
+            return format!("Ollama (HTTP {status}) : {err}");
+        }
+    }
+    let compact: String = body
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(240)
+        .collect();
+    if compact.is_empty() {
+        format!("Ollama (HTTP {status}) : erreur sans détail")
+    } else {
+        format!("Ollama (HTTP {status}) : {compact}")
+    }
+}
+
+async fn ollama_http_error_message(response: reqwest::Response) -> String {
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    format_ollama_http_error(status, &body)
+}
+
+fn normalize_skill_mode(mode: Option<&str>) -> &'static str {
+    match mode.map(str::trim).filter(|s| !s.is_empty()) {
+        Some("transform") => "transform",
+        Some("derive") => "derive",
+        Some("format") => "format",
+        Some("generate") => "generate",
+        _ => "transform",
+    }
+}
+
+fn mode_rules(mode: &str) -> &'static str {
+    match mode {
+        "format" => "\nRègles Markdown :\n\
+         - Répare uniquement la structure (titres, listes, liens, blocs de code).\n\
+         - Ne change pas le sujet ni le fond.\n\
+         - Conserve chaque ligne à l'intérieur des blocs ```.\n\
+         - Table des matières / outline = liste de liens hors des blocs de code.\n",
+        "derive" => "\nLa consigne demande un résultat dérivé (liste, extraction, synthèse, section annexe).\n\
+         - Produis UNIQUEMENT le résultat demandé lorsque c'est approprié.\n\
+         - N'invente aucun fait, URL, titre ou note absents du texte ou du contexte fourni.\n\
+         - Tu peux citer d'autres notes du vault via [[wikiliens]] si le contexte RAG les mentionne.\n",
+        "generate" => "\nLa consigne demande de rédiger ou créer du contenu (modèle, plan, sommaire, section).\n\
+         - Réponds dans le format demandé par la consigne.\n\
+         - N'invente pas de faits, noms ou URLs absents du contexte fourni.\n",
+        _ => "\nTransforme le texte source en restant fidèle : même sujet, mêmes faits.\n\
+         - Ne remplace pas le texte par un autre document.\n\
+         - N'importe pas le contenu d'autres notes dans une simple réécriture.\n",
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -567,10 +665,7 @@ pub async fn ollama_pull_model(app: AppHandle, model: String) -> Result<(), Stri
         .map_err(|e| format!("Impossible de contacter Ollama : {e}"))?;
 
     if !response.status().is_success() {
-        return Err(format!(
-            "Ollama a répondu avec le statut {}",
-            response.status()
-        ));
+        return Err(ollama_http_error_message(response).await);
     }
 
     let mut stream = response.bytes_stream();
@@ -829,12 +924,6 @@ fn find_ollama_app() -> Option<std::path::PathBuf> {
         })
 }
 
-fn context_window_for_prompt(prompt_len: usize) -> u32 {
-    // Rough chars→tokens; bump ctx for long notes (bookmarks HTML, dumps…).
-    let approx_tokens = (prompt_len / 3).max(2048) as u32;
-    approx_tokens.clamp(8192, 32768)
-}
-
 fn http_timeout_for_prompt(prompt_len: usize) -> std::time::Duration {
     if prompt_len > 40_000 {
         std::time::Duration::from_secs(420)
@@ -859,10 +948,10 @@ async fn ollama_generate_with(
         .map_err(|e| e.to_string())?;
 
     let model = model.unwrap_or(config.selected_model);
-    let num_ctx = context_window_for_prompt(prompt_len);
+    let num_ctx = resolve_num_ctx(&client, &host, &model, prompt_len).await;
 
     let body = OllamaRequest {
-        model,
+        model: model.clone(),
         prompt,
         stream: false,
         system: params.system,
@@ -883,10 +972,7 @@ async fn ollama_generate_with(
         .map_err(|e| format!("Ollama inaccessible : {e}"))?;
 
     if !response.status().is_success() {
-        return Err(format!(
-            "Ollama a répondu avec le statut {}",
-            response.status()
-        ));
+        return Err(ollama_http_error_message(response).await);
     }
 
     let parsed: OllamaResponse = response.json().await.map_err(|e| e.to_string())?;
@@ -898,30 +984,12 @@ fn build_custom_prompt_text(
     content: &str,
     note_context: Option<&str>,
     rag_context: Option<&str>,
+    mode: Option<&str>,
 ) -> String {
+    let skill_mode = normalize_skill_mode(mode);
     let context_block = format_note_context(note_context);
-    let rag_block = format_rag_block(rag_context);
-    let derived = looks_like_derived_instruction(instruction);
-    let format_rules = if looks_like_format_instruction(instruction) {
-        "\nRègles Markdown (obligatoires) :\n\
-         - Répare uniquement la structure (titres, listes, liens, blocs de code).\n\
-         - Ne change pas le sujet ni le fond : pas d'exemple générique à la place du texte.\n\
-         - Conserve INTÉGRALEMENT chaque ligne à l'intérieur des blocs ``` (yaml, chemins, env).\n\
-         - N'ouvre/ferme JAMAIS une fence au milieu d'un compose — un service = un seul bloc.\n\
-         - Titre vide `##` → déduis le nom depuis le service docker du bloc suivant.\n\
-         - Fence nue ``` avec version/services/image → ```yaml.\n\
-         - Supprime les stubs `##` + fence vides en fin de fichier.\n\
-         - Table des matières / outline = liste de liens Markdown HORS des blocs de code.\n\
-         - Un résumé éventuel = section séparée, jamais collé en fin de ligne.\n\
-         - Si tu entoures la réponse, une seule fence ```markdown autour du document entier.\n"
-    } else if derived {
-        "\nLa consigne demande un résultat dérivé (liste, extraction, synthèse structurée).\n\
-         - Produis UNIQUEMENT le résultat demandé (ex. liste de liens), pas le document source.\n\
-         - N'invente aucun URL, titre ou fait absent du texte source.\n\
-         - Si le texte est long (favoris HTML, dump), traite-le en entier autant que possible.\n"
-    } else {
-        "\nNe remplace pas le texte par un autre document. Conserve le sujet et les informations.\n"
-    };
+    let rag_block = format_rag_block(rag_context, skill_mode);
+    let format_rules = mode_rules(skill_mode);
     format!(
         "Tu édites une note existante.{context_block}{rag_block}\n\
          {format_rules}\n\
@@ -938,6 +1006,7 @@ pub async fn ollama_custom_prompt(
     model: Option<String>,
     note_context: Option<String>,
     rag_context: Option<String>,
+    mode: Option<String>,
 ) -> Result<String, String> {
     let instruction = instruction.trim();
     if instruction.is_empty() {
@@ -949,6 +1018,7 @@ pub async fn ollama_custom_prompt(
         &content,
         note_context.as_deref(),
         rag_context.as_deref(),
+        mode.as_deref(),
     );
 
     ollama_generate_with(prompt, model, generate_params("custom"))
@@ -985,9 +1055,9 @@ pub async fn ollama_chat_stream(
             .map_err(|e| e.to_string())?;
 
         let model = model.unwrap_or(config.selected_model);
-        let num_ctx = context_window_for_prompt(prompt_len);
+        let num_ctx = resolve_num_ctx(&client, &host, &model, prompt_len).await;
         let body = OllamaChatRequest {
-            model,
+            model: model.clone(),
             messages,
             stream: true,
             system,
@@ -1008,10 +1078,7 @@ pub async fn ollama_chat_stream(
             .map_err(|e| format!("Ollama inaccessible : {e}"))?;
 
         if !response.status().is_success() {
-            return Err(format!(
-                "Ollama a répondu avec le statut {}",
-                response.status()
-            ));
+            return Err(ollama_http_error_message(response).await);
         }
 
         read_ollama_ndjson_stream(&app, &request_id, &cancel, response, |json| {
@@ -1039,6 +1106,7 @@ pub async fn ollama_custom_prompt_stream(
     model: Option<String>,
     note_context: Option<String>,
     rag_context: Option<String>,
+    mode: Option<String>,
 ) -> Result<String, String> {
     let instruction = instruction.trim();
     if instruction.is_empty() {
@@ -1052,6 +1120,7 @@ pub async fn ollama_custom_prompt_stream(
         &content,
         note_context.as_deref(),
         rag_context.as_deref(),
+        mode.as_deref(),
     );
     let params = generate_params("custom");
 
@@ -1065,10 +1134,10 @@ pub async fn ollama_custom_prompt_stream(
             .map_err(|e| e.to_string())?;
 
         let model = model.unwrap_or(config.selected_model);
-        let num_ctx = context_window_for_prompt(prompt_len);
+        let num_ctx = resolve_num_ctx(&client, &host, &model, prompt_len).await;
 
         let body = OllamaRequest {
-            model,
+            model: model.clone(),
             prompt,
             stream: true,
             system: params.system,
@@ -1089,10 +1158,7 @@ pub async fn ollama_custom_prompt_stream(
             .map_err(|e| format!("Ollama inaccessible : {e}"))?;
 
         if !response.status().is_success() {
-            return Err(format!(
-                "Ollama a répondu avec le statut {}",
-                response.status()
-            ));
+            return Err(ollama_http_error_message(response).await);
         }
 
         read_ollama_ndjson_stream(&app, &request_id, &cancel, response, |json| {
@@ -1117,7 +1183,7 @@ pub async fn ollama_summarize_note(
     rag_context: Option<String>,
 ) -> Result<String, String> {
     let context_block = format_note_context(note_context.as_deref());
-    let rag_block = format_rag_block(rag_context.as_deref());
+    let rag_block = format_rag_block(rag_context.as_deref(), "derive");
     let prompt = format!(
         "Tu es un assistant de prise de notes.{context_block}{rag_block}\n\
          Résume UNIQUEMENT le passage ci-dessous en français, en 3 à 5 phrases concises.\n\
@@ -1138,7 +1204,7 @@ pub async fn ollama_transform_note(
     rag_context: Option<String>,
 ) -> Result<String, String> {
     let context_block = format_note_context(note_context.as_deref());
-    let rag_block = format_rag_block(rag_context.as_deref());
+    let rag_block = format_rag_block(rag_context.as_deref(), "transform");
     let prompt = match action.as_str() {
         "reformulate" => format!(
             "Reformule ce texte en français, plus clair et fluide, sans changer le SENS ni le SUJET.\
@@ -1274,43 +1340,64 @@ fn format_note_context(note_context: Option<&str>) -> String {
     format!(" Contexte / objectif de la note : {ctx}. Respecte cet objectif dans ta réponse.")
 }
 
-fn format_rag_block(rag_context: Option<&str>) -> String {
-    match rag_context.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(rag) => format!(
-            "\n\nExtraits d'autres notes (optionnels). IGNORE-LES s'ils parlent d'un autre sujet que le texte à traiter.\n{rag}\n"
-        ),
-        None => String::new(),
-    }
+fn format_rag_block(rag_context: Option<&str>, mode: &str) -> String {
+    let Some(rag) = rag_context.map(str::trim).filter(|s| !s.is_empty()) else {
+        return String::new();
+    };
+    let guidance = match normalize_skill_mode(Some(mode)) {
+        "derive" => "Tu PEUX citer des notes via [[wikiliens]] lorsque la consigne le demande (ex. notes liées), sans inventer de titre absent de ce bloc.",
+        "transform" | "format" => "IGNORE ce bloc pour toute réécriture fidèle : n'importe pas le contenu d'autres notes dans le texte transformé.",
+        _ => "Utilise ce contexte seulement s'il éclaire la consigne, sans changer de sujet.",
+    };
+    format!(
+        "\n\n=== CONTEXTE D'AUTRES NOTES ===\n{guidance}\n{rag}\n"
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        context_window_for_prompt, looks_like_derived_instruction, looks_like_format_instruction,
+        context_tier_for_prompt, context_window_for_prompt, format_ollama_http_error,
+        mode_rules, normalize_skill_mode,
     };
 
     #[test]
-    fn format_instruction_detects_markdown() {
-        assert!(looks_like_format_instruction(
-            "Mets en forme correctement les balises markdown"
-        ));
-        assert!(!looks_like_format_instruction("Raccourcis en deux phrases"));
+    fn context_tiers_use_fixed_steps() {
+        assert_eq!(context_tier_for_prompt(1000), 8192);
+        assert_eq!(context_tier_for_prompt(30_000), 16384);
+        assert_eq!(context_tier_for_prompt(200_000), 32768);
     }
 
     #[test]
-    fn derived_instruction_detects_link_extraction() {
-        assert!(looks_like_derived_instruction(
-            "Extrais tous les liens et fais-moi une liste"
-        ));
-        assert!(looks_like_derived_instruction("List all URLs as a list"));
-        assert!(!looks_like_derived_instruction("Répare le markdown"));
+    fn context_window_respects_model_cap() {
+        assert_eq!(context_window_for_prompt(200_000, 8192), 8192);
+        assert_eq!(context_window_for_prompt(1000, 16384), 8192);
     }
 
     #[test]
-    fn context_window_scales_with_prompt() {
-        assert_eq!(context_window_for_prompt(1000), 8192);
-        assert!(context_window_for_prompt(60_000) > 8192);
-        assert_eq!(context_window_for_prompt(200_000), 32768);
+    fn ollama_error_body_json() {
+        let msg = format_ollama_http_error(404, r#"{"error":"model 'foo' not found"}"#);
+        assert!(msg.contains("model 'foo' not found"));
+    }
+
+    #[test]
+    fn ollama_error_body_plaintext() {
+        let msg = format_ollama_http_error(500, "out of memory");
+        assert!(msg.contains("out of memory"));
+    }
+
+    #[test]
+    fn mode_rules_avoid_docker_parasites() {
+        assert!(mode_rules("format").contains("Markdown"));
+        assert!(mode_rules("derive").contains("wikiliens"));
+        assert!(!mode_rules("transform").contains("Docker"));
+    }
+
+    #[test]
+    fn normalize_skill_mode_defaults_transform() {
+        assert_eq!(normalize_skill_mode(None), "transform");
+        assert_eq!(normalize_skill_mode(Some("derive")), "derive");
+        assert_eq!(normalize_skill_mode(Some("nope")), "transform");
     }
 
     #[test]

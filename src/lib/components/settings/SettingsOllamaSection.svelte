@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { chatModelsFromInstalled } from "$lib/ai/ollamaModels";
   import type { AppConfig, OllamaDetect, OllamaStatus, PullProgress, RecommendedModel } from "$lib/types";
 
   interface Props {
@@ -34,6 +35,8 @@
     saveConfig,
     pullModel,
   }: Props = $props();
+
+  const chatModels = $derived(chatModelsFromInstalled(status?.models ?? []));
 </script>
 
 <!-- Ollama -->
@@ -106,14 +109,19 @@
   <label class="block space-y-1">
     <span class="text-xs text-text-muted">Modèle actif</span>
     <select class="w-full rounded-xl border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-accent-blue" bind:value={config.selectedModel}>
-      {#if status?.models.length}
-        {#each status.models as model (model)}
+      {#if chatModels.length}
+        {#each chatModels as model (model)}
           <option value={model}>{model}</option>
         {/each}
       {:else}
         <option value={config.selectedModel}>{config.selectedModel} (à télécharger)</option>
       {/if}
     </select>
+    {#if config.selectedModel && status?.available && chatModels.length && !chatModels.some((m) => m === config.selectedModel || m.startsWith(`${config.selectedModel}:`))}
+      <p class="text-[11px] text-danger">
+        Le modèle « {config.selectedModel} » n'est pas installé dans Ollama — téléchargez-le ci-dessous ou choisissez un autre modèle.
+      </p>
+    {/if}
   </label>
   <button type="button" class="w-full rounded-2xl bg-accent-blue/30 py-2 text-xs font-medium hover:bg-accent-blue/50 disabled:opacity-50" disabled={busy} onclick={saveConfig}>Enregistrer</button>
 </section>

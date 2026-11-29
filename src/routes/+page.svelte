@@ -103,6 +103,7 @@
     ollamaSession,
     ensureOllamaRunning as ensureOllamaCore,
     activeOllamaModel,
+    activeChatModelMissing,
   } from "$lib/stores/ollamaSession.svelte";
   import { vaultStore, refreshVault } from "$lib/stores/vaultStore.svelte";
   import {
@@ -145,6 +146,19 @@
   });
 
   let activeModel = $derived(activeOllamaModel());
+  let chatModelMissing = $derived(activeChatModelMissing());
+
+  $effect(() => {
+    if (chatModelMissing) {
+      notify({
+        kind: "warning",
+        title: "Modèle Ollama",
+        message: `Le modèle « ${activeModel} » n'est pas installé. Ouvrez les réglages pour le télécharger ou en choisir un autre.`,
+        key: "ollama-model-missing",
+      });
+    }
+  });
+
   let noteContext = $derived(parseNoteContext(noteSession.content));
   let customPromptTargetLabel = $derived.by(() =>
     editorSelection
@@ -725,6 +739,7 @@
     voiceHotkey={voiceSession.status.hotkey}
     ollamaAvailable={ollamaSession.status.available}
     activeModel={activeModel}
+    chatModelMissing={chatModelMissing}
     {statusMessage}
     {theme}
     onVoiceToggle={handleVoiceToggle}

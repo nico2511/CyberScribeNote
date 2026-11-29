@@ -23,6 +23,8 @@ export type SkillId =
   | "sources";
 
 /** Thème du cerveau. Le menu IA garde `group` (shape | write | connect). */
+export type SkillLlmMode = "transform" | "derive" | "format" | "generate";
+
 export type SkillTheme =
   | "prise-de-notes"
   | "analyse"
@@ -39,6 +41,8 @@ export interface NoteSkill {
   /** Toute skill du catalogue rédige via Ollama. Pas de résultat « local » présenté comme l'IA. */
   needsLlm: boolean;
   applyMode: "replace" | "append" | "tags";
+  /** Mode de prompt côté Ollama (transform / derive / format / generate). */
+  llmMode: SkillLlmMode;
   /** Autorise une note vide (templates). */
   allowEmpty?: boolean;
   /** Enrichissement URL : fetch page avant LLM. */
@@ -67,6 +71,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Répare le Markdown sans changer le fond",
     needsLlm: true,
     applyMode: "replace",
+    llmMode: "format",
     group: "shape",
     inMenu: true,
     theme: "amelioration",
@@ -87,6 +92,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Table des matières depuis les titres",
     needsLlm: true,
     applyMode: "replace",
+    llmMode: "format",
     group: "shape",
     inMenu: true,
     theme: "construction",
@@ -105,6 +111,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Rédige sommaire.md du dossier à partir de l'inventaire local",
     needsLlm: true,
     applyMode: "replace",
+    llmMode: "generate",
     allowEmpty: true,
     group: "connect",
     inMenu: false,
@@ -124,6 +131,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Enrichit une URL — ajoute une section en fin de note (n'écrase pas)",
     needsLlm: true,
     applyMode: "append",
+    llmMode: "generate",
     needsUrlFetch: true,
     group: "write",
     inMenu: true,
@@ -143,6 +151,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Idées essentielles + tâches déjà présentes",
     needsLlm: true,
     applyMode: "append",
+    llmMode: "derive",
     group: "write",
     inMenu: true,
     theme: "analyse",
@@ -161,6 +170,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Propose des tags YAML pertinents",
     needsLlm: true,
     applyMode: "tags",
+    llmMode: "derive",
     group: "connect",
     inMenu: true,
     theme: "connexion",
@@ -179,6 +189,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Daily, CR, fiche de lecture, journal projet",
     needsLlm: true,
     applyMode: "replace",
+    llmMode: "generate",
     allowEmpty: true,
     group: "shape",
     inMenu: true,
@@ -198,6 +209,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Résumé ultra-court (2–3 phrases) en fin de note",
     needsLlm: true,
     applyMode: "append",
+    llmMode: "derive",
     group: "write",
     inMenu: true,
     theme: "ecriture",
@@ -215,6 +227,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Architecture de note à ajouter en fin",
     needsLlm: true,
     applyMode: "append",
+    llmMode: "generate",
     group: "write",
     inMenu: false,
     theme: "construction",
@@ -233,6 +246,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Notes du vault sémantiquement proches (RAG), rédigées par Ollama",
     needsLlm: true,
     applyMode: "append",
+    llmMode: "derive",
     wantsRag: true,
     group: "connect",
     inMenu: true,
@@ -254,6 +268,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Mentions → wikiliens vers le vault",
     needsLlm: true,
     applyMode: "replace",
+    llmMode: "transform",
     group: "connect",
     inMenu: true,
     theme: "connexion",
@@ -271,6 +286,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Checklist des tâches déjà mentionnées",
     needsLlm: true,
     applyMode: "append",
+    llmMode: "derive",
     group: "write",
     inMenu: false,
     theme: "analyse",
@@ -289,6 +305,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Questions ouvertes et trous déjà visibles",
     needsLlm: true,
     applyMode: "append",
+    llmMode: "derive",
     group: "write",
     inMenu: false,
     theme: "analyse",
@@ -307,6 +324,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Décisions déjà posées — sinon le dire",
     needsLlm: true,
     applyMode: "append",
+    llmMode: "derive",
     group: "write",
     inMenu: false,
     theme: "analyse",
@@ -325,6 +343,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Même faits, français plus clair — section en fin de note",
     needsLlm: true,
     applyMode: "append",
+    llmMode: "transform",
     group: "write",
     inMenu: false,
     theme: "ecriture",
@@ -343,6 +362,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Version plus courte, mêmes faits",
     needsLlm: true,
     applyMode: "append",
+    llmMode: "transform",
     group: "write",
     inMenu: false,
     theme: "ecriture",
@@ -360,6 +380,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Titre d'après le contenu, sans changer un titre déjà bon",
     needsLlm: true,
     applyMode: "replace",
+    llmMode: "derive",
     group: "shape",
     inMenu: false,
     theme: "construction",
@@ -377,6 +398,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Orthographe et ponctuation, sans changer le fond",
     needsLlm: true,
     applyMode: "replace",
+    llmMode: "transform",
     group: "shape",
     inMenu: false,
     theme: "amelioration",
@@ -394,6 +416,7 @@ export const NOTE_SKILLS: NoteSkill[] = [
     hint: "Section Sources rédigée par Ollama, uniquement les URL déjà écrites",
     needsLlm: true,
     applyMode: "append",
+    llmMode: "derive",
     group: "connect",
     inMenu: false,
     theme: "documents",

@@ -93,8 +93,24 @@ export function instructionRequiresFidelity(instruction: string): boolean {
 }
 
 /** True si le prompt demande un résultat dérivé (liste, extraction…), pas une réécriture fidèle. */
+export type SkillLlmMode = "transform" | "derive" | "format" | "generate";
+
 export function instructionIsDerivedOutput(instruction: string): boolean {
   return DERIVED_OUTPUT_RE.test(instruction);
+}
+
+const FORMAT_HINT_RE =
+  /\b(markdown|mise en forme|mettre en forme|formater|formatage|structur\w*|wikilink|table des mati|outline)\b/i;
+
+const GENERATE_HINT_RE =
+  /\b(r[eé]dig\w*|cr[eé]er|cr[eé]ation|template|mod[eè]le de note|invente|journal|compte-rendu)\b/i;
+
+/** Mode explicite pour les prompts custom (sans skill catalogue). */
+export function instructionSkillMode(instruction: string): SkillLlmMode {
+  if (DERIVED_OUTPUT_RE.test(instruction)) return "derive";
+  if (FORMAT_HINT_RE.test(instruction)) return "format";
+  if (GENERATE_HINT_RE.test(instruction)) return "generate";
+  return "transform";
 }
 
 export function instructionWantsVaultContext(instruction: string): boolean {
