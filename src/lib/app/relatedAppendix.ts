@@ -19,6 +19,7 @@ export function formatRelatedAppendix(ragBlock: string): string {
   }
   if (lines.length) return lines.join("\n");
   return ragBlock
+    .replace(/^=== CONTEXTE D'AUTRES NOTES ===[\s\S]*?\n\n/i, "")
     .replace(/^Contexte récupéré[\s\S]*?:\n+/i, "")
     .trim()
     .slice(0, 1200);

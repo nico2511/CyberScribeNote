@@ -3,10 +3,12 @@ import { buildAiProposal, buildLocalCorrection } from "$lib/ai/buildProposal";
 import { fetchRagContext } from "$lib/ai/rag";
 import {
   instructionIsDerivedOutput,
+  instructionSkillMode,
   instructionWantsVaultContext,
   isGroundedAppendix,
   isGroundedTransform,
 } from "$lib/ai/grounding";
+import { packContentForAi, truncationWarningMessage } from "$lib/ai/promptBudget";
 import {
   extractExistingSummary,
   formatSummaryAppendix,
@@ -352,20 +354,31 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
     if (skill.wantsRag) {
       const rag = await fetchRagContext(targetText.slice(0, 800) || otherTitles.join(" "), pathAtStart);
       if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
-      const packed = formatRelatedAppendix(rag).trim();
-      if (skill.id === "related" && !packed) {
+      const ragPacked = formatRelatedAppendix(rag).trim();
+      if (skill.id === "related" && !ragPacked) {
         deps.setStatus(skill.emptyMessage);
         return;
       }
-      ragContext = packed || null;
+      ragContext = ragPacked || null;
+    }
+
+    const contentPacked = packContentForAi(promptContent);
+    if (contentPacked.truncated) {
+      notify({
+        kind: "warning",
+        title: "Texte tronqué",
+        message: truncationWarningMessage(contentPacked),
+        key: "ai-truncate",
+      });
     }
 
     const result = await invoke<string>("ollama_custom_prompt", {
       instruction: skill.llmInstruction,
-      content: promptContent,
+      content: contentPacked.text,
       model: deps.activeModel,
       noteContext: deps.noteContext.trim() || null,
       ragContext,
+      mode: skill.llmMode,
     });
     if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
 
@@ -663,15 +676,25 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
     const wantsRag = instructionWantsVaultContext(trimmedInstruction);
     const requestId = crypto.randomUUID();
     beginOllamaStream(requestId);
+    const packed = packContentForAi(targetText);
+    if (packed.truncated) {
+      notify({
+        kind: "warning",
+        title: "Texte tronqué",
+        message: truncationWarningMessage(packed),
+        key: "ai-truncate",
+      });
+    }
     const result = await invoke<string>("ollama_custom_prompt_stream", {
       requestId,
       instruction: trimmedInstruction,
-      content: targetText,
+      content: packed.text,
       model: deps.activeModel,
       noteContext: deps.noteContext.trim() || null,
       ragContext: wantsRag
         ? (await fetchRagContext(targetText.slice(0, 800), pathAtStart)) || null
         : null,
+      mode: instructionSkillMode(trimmedInstruction),
     });
 
     if (!stillCurrentAiRequest(epoch, pathAtStart)) return;

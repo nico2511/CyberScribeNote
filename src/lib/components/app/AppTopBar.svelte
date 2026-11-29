@@ -7,6 +7,7 @@
     voiceHotkey: string;
     ollamaAvailable: boolean;
     activeModel: string;
+    chatModelMissing?: boolean;
     statusMessage: string;
     theme: ThemeMode;
     onVoiceToggle: () => void;
@@ -21,6 +22,7 @@
     voiceHotkey,
     ollamaAvailable,
     activeModel,
+    chatModelMissing = false,
     statusMessage,
     theme,
     onVoiceToggle,
@@ -53,7 +55,9 @@
     >
       Ollama : {ollamaAvailable ? "connecté" : "hors ligne"}
       {#if ollamaAvailable}
-        · {activeModel}
+        · {activeModel}{#if chatModelMissing}
+          <span class="text-danger"> (non installé)</span>
+        {/if}
       {/if}
     </button>
     {#if statusMessage}

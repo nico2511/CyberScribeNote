@@ -35,7 +35,9 @@ export async function fetchRagContext(
       (h, i) => `[${i + 1}] ${h.title} (${h.path})\n${h.text.trim()}`,
     );
     return (
-      "Contexte récupéré dans le vault (RAG) — utilise-le seulement s'il est pertinent :\n\n" +
+      "=== CONTEXTE D'AUTRES NOTES ===\n" +
+      "Extraits du vault (RAG). Pour « Notes liées », cite uniquement des [[titres]] listés ci-dessous. " +
+      "Pour une simple réécriture, ignore ce bloc.\n\n" +
       lines.join("\n\n")
     );
   } catch (err) {

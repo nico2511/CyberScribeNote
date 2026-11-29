@@ -25,6 +25,16 @@ services:
     image: postgres:16
 `;
 
+const VALID_LLM_MODES = new Set(["transform", "derive", "format", "generate"]);
+
+describe("NOTE_SKILLS llmMode", () => {
+  it("assigns a valid explicit mode to every catalog skill", () => {
+    for (const skill of NOTE_SKILLS) {
+      expect(VALID_LLM_MODES.has(skill.llmMode)).toBe(true);
+    }
+  });
+});
+
 describe("NOTE_SKILLS themes", () => {
   it("couvre les sept thèmes du cerveau sans retirer le groupe UI", () => {
     const themes = new Set<SkillTheme>(NOTE_SKILLS.map((s) => s.theme));

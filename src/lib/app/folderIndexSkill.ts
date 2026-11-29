@@ -71,6 +71,7 @@ export async function runFolderIndexSkill(deps: AiOrchestratorDeps): Promise<voi
       model: deps.activeModel,
       noteContext: deps.noteContext.trim() || null,
       ragContext: null,
+      mode: skill.llmMode,
     });
     const markdown = sanitizeAiOutput(result, "custom").trim();
     if (!sommaireMentionsInventory(markdown, inventory)) {
