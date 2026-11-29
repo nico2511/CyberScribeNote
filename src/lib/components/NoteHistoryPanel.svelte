@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invoke } from "$lib/tauri/api";
+  import { userConfirm } from "$lib/stores/userDialog";
 
   export interface NoteHistoryEntry {
     id: string;
@@ -59,7 +60,11 @@
 
   async function restore() {
     if (!selectedId) return;
-    if (!confirm("Restaurer cette version ? La version actuelle sera archivée dans l'historique.")) {
+    if (
+      !(await userConfirm(
+        "Restaurer cette version ? La version actuelle sera archivée dans l'historique.",
+      ))
+    ) {
       return;
     }
     restoring = true;
@@ -116,7 +121,14 @@
           <h2 class="text-sm font-semibold">Historique</h2>
           <p class="truncate text-[11px] text-text-muted" title={notePath}>{notePath}</p>
         </div>
-        <button type="button" class="btn-ghost px-2 py-1 text-sm" onclick={onClose}>✕</button>
+        <button
+          type="button"
+          class="btn-ghost px-2 py-1 text-sm"
+          aria-label="Fermer l'historique"
+          onclick={onClose}
+        >
+          ✕
+        </button>
       </header>
 
       {#if error}

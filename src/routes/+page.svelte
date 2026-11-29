@@ -22,14 +22,9 @@
   } from "$lib/app/noteImageActions";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import MarkdownEditor from "$lib/components/MarkdownEditor.svelte";
-  import SearchPanel from "$lib/components/SearchPanel.svelte";
-  import SettingsPanel from "$lib/components/SettingsPanel.svelte";
-  import VoiceOverlay from "$lib/components/VoiceOverlay.svelte";
-  import AiCompanionPanel from "$lib/components/AiCompanionPanel.svelte";
-  import ScribeBuddy from "$lib/components/ScribeBuddy.svelte";
-  import WelcomeSplash from "$lib/components/WelcomeSplash.svelte";
-  import SetupWizard from "$lib/components/SetupWizard.svelte";
-  import NoteHistoryPanel from "$lib/components/NoteHistoryPanel.svelte";
+  import AppTopBar from "$lib/components/app/AppTopBar.svelte";
+  import AppNoteEmptyState from "$lib/components/app/AppNoteEmptyState.svelte";
+  import AppPageOverlays from "$lib/components/app/AppPageOverlays.svelte";
   import { saveTheme, toggleTheme } from "$lib/stores/theme";
   import type { ParagraphSpan } from "$lib/note/paragraph";
   import {
@@ -71,7 +66,6 @@
   import { maybeAutoSummarize } from "$lib/app/autoSummarize";
   import { createAutoTypoNotice, runBatchAutoTypoFix } from "$lib/app/autoTypoFlow";
   import { parseNoteContext, setNoteContext } from "$lib/note/frontmatter";
-  import PixelIcon from "$lib/components/PixelIcon.svelte";
   import { dismissToast, notify } from "$lib/stores/notifications";
   import {
     noteSession,
@@ -723,60 +717,19 @@
 <svelte:window onkeydown={onGlobalKeydown} />
 
 <div class="flex h-screen flex-col overflow-hidden bg-bg">
-  <header class="flex shrink-0 items-center justify-between px-4 py-2">
-    <div class="flex items-center gap-3 text-xs text-text-muted">
-      <button
-        type="button"
-        class="rounded-lg px-2 py-0.5 transition hover:bg-surface-muted {voiceSession.status.recording ? 'bg-danger/20' : ''}"
-        onclick={handleVoiceToggle}
-        title="Push-to-talk ({voiceSession.status.hotkey}) — appuyez pour parler, rappuyez pour arrêter"
-      >
-        <span class="inline-flex items-center gap-1">
-          <PixelIcon name="mic" size={16} class={voiceSession.status.recording ? "text-danger" : ""} />
-          {voiceSession.status.recording ? "REC…" : voiceSession.status.hotkey}
-        </span>
-      </button>
-      <button
-        type="button"
-        class="rounded-lg px-1 transition hover:bg-surface-muted {ollamaSession.status.available ? '' : 'text-accent-blue'}"
-        onclick={handleOllamaHeaderClick}
-        title={ollamaSession.status.available ? "Ollama connecté — réglages" : "Cliquer pour démarrer Ollama"}
-      >
-        Ollama : {ollamaSession.status.available ? "connecté" : "hors ligne"}
-        {#if ollamaSession.status.available}
-          · {activeModel}
-        {/if}
-      </button>
-      {#if statusMessage}
-        <span class="text-accent-blue">· {statusMessage}</span>
-      {/if}
-    </div>
-    <div class="flex items-center gap-2">
-      <button
-        type="button"
-        class="rounded-2xl border border-border px-3 py-1.5 text-xs transition hover:bg-surface-muted"
-        onclick={openSearchPanel}
-      >
-        ⌕ Recherche
-        <kbd class="ml-1 rounded border border-border px-1 text-[10px]">Ctrl+T</kbd>
-      </button>
-      <button
-        type="button"
-        class="rounded-2xl border border-border px-3 py-1.5 text-xs transition hover:bg-surface-muted"
-        onclick={openSettings}
-      >
-        ⚙ Réglages
-        <kbd class="ml-1 rounded border border-border px-1 text-[10px]">Ctrl+,</kbd>
-      </button>
-      <button
-        type="button"
-        class="rounded-2xl border border-border px-3 py-1.5 text-xs transition hover:bg-surface-muted"
-        onclick={handleThemeToggle}
-      >
-        {theme === "light" ? "☾ Sombre" : "☀ Clair"}
-      </button>
-    </div>
-  </header>
+  <AppTopBar
+    recording={voiceSession.status.recording}
+    voiceHotkey={voiceSession.status.hotkey}
+    ollamaAvailable={ollamaSession.status.available}
+    activeModel={activeModel}
+    {statusMessage}
+    {theme}
+    onVoiceToggle={handleVoiceToggle}
+    onOllamaClick={handleOllamaHeaderClick}
+    onSearch={openSearchPanel}
+    onSettings={openSettings}
+    onThemeToggle={handleThemeToggle}
+  />
 
   <!-- Léger inset : les arrondis ne collent plus aux bords de la fenêtre -->
   <div class="flex min-h-0 flex-1 gap-2.5 px-2.5 pb-2.5">
@@ -847,53 +800,26 @@
         onDictationConsumed={() => (voiceSession.pendingDictation = null)}
       />
     {:else}
-      <section
-        class="flex flex-1 flex-col items-center justify-center gap-4 rounded-3xl border border-border bg-surface text-center shadow-sm"
-      >
-        <PixelIcon name="note" size={24} class="text-accent-lavender" />
-        <div>
-          <h2 class="text-xl font-semibold">Sélectionnez ou créez une note</h2>
-          <p class="mt-1 text-sm text-text-muted">
-            Votre vault est dans Documents/CyberScribeNote/vault
-          </p>
-        </div>
-        <div class="flex gap-2">
-          <button
-            type="button"
-            class="btn-accent px-4 py-2 text-sm"
-            onclick={() => handleCreateNote("")}
-          >
-            + Nouvelle note
-          </button>
-          {#if !ollamaSession.status.available}
-            <button
-              type="button"
-              class="btn-ghost border border-border px-4 py-2 text-sm"
-              onclick={openSettings}
-            >
-              Configurer Ollama
-            </button>
-          {/if}
-        </div>
-      </section>
+      <AppNoteEmptyState
+        ollamaAvailable={ollamaSession.status.available}
+        onCreateNote={() => handleCreateNote("")}
+        onOpenSettings={openSettings}
+      />
     {/if}
   </div>
 </div>
 
-<SearchPanel
-  open={searchSession.open}
-  query={searchSession.query}
-  results={searchSession.results}
-  loading={searchSession.loading}
-  onQueryChange={runVaultSearch}
-  onSelect={selectFromSearch}
-  onClose={closeSearchPanel}
-/>
-
-<SettingsPanel
-  open={settingsOpen}
+<AppPageOverlays
+  searchOpen={searchSession.open}
+  searchQuery={searchSession.query}
+  searchResults={searchSession.results}
+  searchLoading={searchSession.loading}
+  onSearchQuery={runVaultSearch}
+  onSearchSelect={selectFromSearch}
+  onSearchClose={closeSearchPanel}
+  {settingsOpen}
   vaultPath={vaultStore.vaultPath}
-  onClose={closeSettings}
+  onSettingsClose={closeSettings}
   onOllamaUpdated={(s) => (ollamaSession.status = s)}
   onVaultChanged={async (path) => {
     vaultStore.vaultPath = path;
@@ -903,22 +829,14 @@
     await refreshVault();
     statusMessage = `Vault : ${path}`;
   }}
-/>
-
-<VoiceOverlay
-  recording={voiceSession.status.recording}
-  transcribing={voiceSession.status.transcribing}
-  modelLoading={voiceSession.status.modelLoading}
-  hotkey={voiceSession.status.hotkey}
-/>
-
-<AiCompanionPanel
-  open={aiQueue.companionOpen && !!noteSession.selectedPath}
   voiceStatus={voiceSession.status}
-  onToggleRecord={handleVoiceToggle}
+  companionOpen={aiQueue.companionOpen}
+  noteSelected={!!noteSession.selectedPath}
   {noteContext}
   notePath={noteSession.selectedPath}
-  suggestions={aiQueue.aiSuggestions.filter((s) => !s.notePath || s.notePath === noteSession.selectedPath)}
+  suggestions={aiQueue.aiSuggestions.filter(
+    (s) => !s.notePath || s.notePath === noteSession.selectedPath,
+  )}
   aiLoading={aiQueue.aiLoading}
   proactiveLoading={aiQueue.proactiveLoading}
   {proactiveEnabled}
@@ -927,6 +845,10 @@
   buddyEnabled={buddySession.enabled}
   {proactiveStatus}
   customTargetLabel={customPromptTargetLabel}
+  {skillRouteContext}
+  ollamaAvailable={ollamaSession.status.available}
+  dictationToPrompt={voiceSession.pendingPromptDictation}
+  onVoiceToggle={handleVoiceToggle}
   onContextChange={handleNoteContextChange}
   onProactiveToggle={handleProactiveToggle}
   onAutoTypoToggle={handleAutoTypoToggle}
@@ -934,34 +856,22 @@
   onBuddyToggle={handleBuddyToggle}
   onCustomPrompt={handleCustomPrompt}
   onSkill={handleSkill}
-  {skillRouteContext}
   onSkillPlan={(ids) => void handleSkillPlan(ids)}
-  ollamaAvailable={ollamaSession.status.available}
-  onApply={applySuggestion}
-  onDismiss={dismissSuggestion}
-  onDismissAll={() => (aiQueue.aiSuggestions = [])}
-  onClose={() => (aiQueue.companionOpen = false)}
+  onApplySuggestion={applySuggestion}
+  onDismissSuggestion={dismissSuggestion}
+  onDismissAllSuggestions={() => (aiQueue.aiSuggestions = [])}
+  onCompanionClose={() => (aiQueue.companionOpen = false)}
   onCustomPromptFocusChange={(focused) => (customPromptFocused = focused)}
-  dictationToPrompt={voiceSession.pendingPromptDictation}
   onDictationToPromptConsumed={() => (voiceSession.pendingPromptDictation = null)}
-/>
-
-{#if noteSession.selectedPath}
-  <ScribeBuddy
-    visible={buddySession.enabled}
-    mood={buddyMood}
-    tip={buddySession.tip}
-    panelOpen={aiQueue.companionOpen}
-    onAction={handleBuddyAction}
-    onOpenCompanion={() => (aiQueue.companionOpen = true)}
-    onDismissTip={dismissBuddyTip}
-  />
-{/if}
-
-<SetupWizard
-  open={setupOpen}
-  onOllamaUpdated={(s) => (ollamaSession.status = s)}
-  onComplete={() => {
+  buddyVisible={buddySession.enabled}
+  buddyMood={buddyMood}
+  buddyTip={buddySession.tip}
+  buddyPanelOpen={aiQueue.companionOpen}
+  onBuddyAction={handleBuddyAction}
+  onOpenCompanion={() => (aiQueue.companionOpen = true)}
+  onDismissBuddyTip={dismissBuddyTip}
+  {setupOpen}
+  onSetupComplete={() => {
     setupOpen = false;
     try {
       localStorage.setItem("csn-setup-done", "1");
@@ -970,11 +880,8 @@
       /* ignore */
     }
   }}
-/>
-
-<WelcomeSplash
-  open={splashOpen && !setupOpen}
-  onDismiss={(dontShowAgain) => {
+  {splashOpen}
+  onSplashDismiss={(dontShowAgain) => {
     splashOpen = false;
     if (dontShowAgain) {
       try {
@@ -984,25 +891,19 @@
       }
     }
   }}
+  {historyOpen}
+  noteContent={noteSession.content}
+  onHistoryClose={() => (historyOpen = false)}
+  onHistoryRestored={(next) => {
+    noteSession.content = next;
+    noteSession.savedContent = next;
+    noteSession.dirty = false;
+    statusMessage = "Version restaurée.";
+    notify({
+      kind: "success",
+      title: "Historique",
+      message: "Ancienne version restaurée.",
+      key: "history-restore",
+    });
+  }}
 />
-
-{#if noteSession.selectedPath}
-  <NoteHistoryPanel
-    open={historyOpen}
-    notePath={noteSession.selectedPath}
-    currentContent={noteSession.content}
-    onClose={() => (historyOpen = false)}
-    onRestored={(next) => {
-      noteSession.content = next;
-      noteSession.savedContent = next;
-      noteSession.dirty = false;
-      statusMessage = "Version restaurée.";
-      notify({
-        kind: "success",
-        title: "Historique",
-        message: "Ancienne version restaurée.",
-        key: "history-restore",
-      });
-    }}
-  />
-{/if}
