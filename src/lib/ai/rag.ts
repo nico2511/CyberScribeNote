@@ -1,7 +1,22 @@
 import { invoke } from "$lib/tauri/api";
+import { notify } from "$lib/stores/notifications";
 import type { RagHit } from "$lib/types";
 
 export type { RagHit, RagStatus } from "$lib/types";
+
+/** Erreurs attendues : pas d'index, requête trop courte, aucun extrait utile. */
+export function isBenignRagError(message: string): boolean {
+  const m = message.toLowerCase();
+  if (m.includes("index rag absent")) return true;
+  if (m.includes("lancez « indexer le vault »")) return true;
+  return false;
+}
+
+function summarizeRagError(message: string): string {
+  const trimmed = message.trim();
+  if (trimmed.length <= 160) return trimmed;
+  return `${trimmed.slice(0, 157)}…`;
+}
 
 export async function fetchRagContext(
   query: string,
@@ -23,7 +38,16 @@ export async function fetchRagContext(
       "Contexte récupéré dans le vault (RAG) — utilise-le seulement s'il est pertinent :\n\n" +
       lines.join("\n\n")
     );
-  } catch {
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : typeof err === "string" ? err : String(err);
+    if (isBenignRagError(message)) return "";
+    notify({
+      kind: "warning",
+      title: "Recherche RAG",
+      message: summarizeRagError(message),
+      key: "rag-query-error",
+    });
     return "";
   }
 }

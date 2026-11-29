@@ -2,6 +2,7 @@ pub mod config;
 pub mod markitdown;
 pub mod ollama;
 pub mod rag;
+pub mod rag_incremental;
 pub mod update;
 pub mod vault;
 pub mod voice;

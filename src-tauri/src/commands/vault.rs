@@ -409,7 +409,9 @@ pub fn write_note(
         }
     }
 
-    atomic_write(&path, content.as_bytes())
+    atomic_write(&path, content.as_bytes())?;
+    crate::commands::rag_incremental::on_write_note(&relative_path);
+    Ok(())
 }
 
 #[tauri::command]
@@ -690,7 +692,9 @@ pub fn delete_item(relative_path: String) -> Result<(), String> {
                 "Le dossier n'est pas vide — déplacez ou supprimez son contenu d'abord.".into(),
             );
         }
-        return fs::remove_dir(&path).map_err(|e| e.to_string());
+        fs::remove_dir(&path).map_err(|e| e.to_string())?;
+        crate::commands::rag_incremental::on_delete_item(&relative_path, true);
+        return Ok(());
     }
 
     let is_md = path
@@ -700,7 +704,9 @@ pub fn delete_item(relative_path: String) -> Result<(), String> {
         .unwrap_or(false);
     if is_md {
         let root = ensure_vault()?;
-        return delete_vault_md_note(&root, &path, &relative_path, default_trash_deleter);
+        delete_vault_md_note(&root, &path, &relative_path, default_trash_deleter)?;
+        crate::commands::rag_incremental::on_delete_item(&relative_path, false);
+        return Ok(());
     }
 
     fs::remove_file(&path).map_err(|e| e.to_string())
@@ -800,6 +806,13 @@ pub fn move_vault_item(
         migrate_folder_histories(&root, &relative_path, &new_relative)?;
     }
 
+    crate::commands::rag_incremental::on_rename_or_move(
+        &relative_path,
+        &new_relative,
+        is_md,
+        was_dir,
+    );
+
     Ok(new_relative)
 }
 
@@ -834,6 +847,8 @@ pub fn rename_note(relative_path: String, new_name: String) -> Result<String, St
         .replace('\\', "/");
 
     rename_vault_md_note(&root, &source, &dest, &relative_path, &new_relative)?;
+
+    crate::commands::rag_incremental::on_rename_or_move(&relative_path, &new_relative, true, false);
 
     Ok(new_relative)
 }
