@@ -57,7 +57,10 @@ export function pushSuggestion(
   };
   aiQueue.aiSuggestions = [
     suggestion,
-    ...aiQueue.aiSuggestions.filter((s) => !s.notePath || s.notePath === path),
+    ...aiQueue.aiSuggestions.filter((s) => {
+      if (s.notePath && s.notePath !== path) return true;
+      return !s.notePath || s.notePath === path;
+    }),
   ].slice(0, 12);
 }
 
@@ -66,6 +69,20 @@ export function dismissSuggestion(id: string): void {
 }
 
 export function clearSuggestionsForNote(path: string | null): void {
+  if (!path) {
+    aiQueue.aiSuggestions = [];
+    return;
+  }
+  aiQueue.aiSuggestions = aiQueue.aiSuggestions.filter((s) => s.notePath && s.notePath !== path);
+}
+
+/** Suggestions visibles pour la note active (les autres restent en mémoire). */
+export function suggestionsForActiveNote(path: string | null): AiSuggestion[] {
+  if (!path) return [];
+  return aiQueue.aiSuggestions.filter((s) => !s.notePath || s.notePath === path);
+}
+
+export function dismissAllSuggestionsForNote(path: string | null): void {
   if (!path) {
     aiQueue.aiSuggestions = [];
     return;

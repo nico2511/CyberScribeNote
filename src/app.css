@@ -9,8 +9,10 @@
   --text: #3a3a3a;
   --text-muted: #7a7a7a;
   --accent-lavender: #b89bc4;
+  --accent-lavender-text: #5a4570;
   --accent-mint: #6fad95;
   --accent-blue: #6a9bb0;
+  --accent-blue-text: #2a5668;
   --border: #e8e2dc;
   --shadow: 0 4px 20px rgb(58 58 58 / 8%);
   --danger: #c45c5c;
@@ -30,8 +32,10 @@
   --text: #e8e4df;
   --text-muted: #a8a4b0;
   --accent-lavender: #b39ec0;
+  --accent-lavender-text: #d4c4dc;
   --accent-mint: #8fbfab;
   --accent-blue: #8fb4c4;
+  --accent-blue-text: #a8cad6;
   --border: #3a3845;
   --shadow: 0 4px 24px rgb(0 0 0 / 35%);
   --danger: #d08080;
@@ -50,8 +54,10 @@
   --color-text: var(--text);
   --color-text-muted: var(--text-muted);
   --color-accent-lavender: var(--accent-lavender);
+  --color-accent-lavender-text: var(--accent-lavender-text);
   --color-accent-mint: var(--accent-mint);
   --color-accent-blue: var(--accent-blue);
+  --color-accent-blue-text: var(--accent-blue-text);
   --color-border: var(--border);
   --color-danger: var(--danger);
   --radius-xl: 1.15rem;

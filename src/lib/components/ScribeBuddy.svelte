@@ -39,7 +39,7 @@
   }
 </script>
 
-{#if visible}
+{#if visible && !panelOpen}
   <div
     class="scribe-buddy fixed z-40 flex flex-col items-end gap-2"
     class:buddy-shift={panelOpen}
@@ -151,7 +151,7 @@
 <style>
   .buddy-shift {
     right: 16px;
-    /* laisse de la place si le panneau est ouvert à droite — le panneau est draggable, on reste bas-droit */
+    bottom: 16px;
   }
 
   .buddy-face {

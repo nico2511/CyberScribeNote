@@ -3,7 +3,9 @@ import {
   aiQueue,
   beginAiRequest,
   clearSuggestionsForNote,
+  dismissAllSuggestionsForNote,
   dismissSuggestion,
+  suggestionsForActiveNote,
   editorHighlightFromSuggestions,
   endAiRequest,
   isAiQuiet,
@@ -85,6 +87,60 @@ describe("aiQueue", () => {
     endAiRequest("req-a");
     expect(aiQueue.aiLoading).toBe(false);
     expect(aiQueue.activeRequestId).toBeNull();
+  });
+
+  it("suggestionsForActiveNote filters display without erasing other notes", () => {
+    pushSuggestion({
+      action: "correct",
+      label: "sur a",
+      scope: "note",
+      proposedText: "a",
+      originalText: "b",
+      source: "manual",
+      notePath: "a.md",
+    });
+    pushSuggestion({
+      action: "correct",
+      label: "sur b",
+      scope: "note",
+      proposedText: "c",
+      originalText: "d",
+      source: "manual",
+      notePath: "b.md",
+    });
+    expect(aiQueue.aiSuggestions).toHaveLength(2);
+    noteSession.selectedPath = "a.md";
+    expect(suggestionsForActiveNote("a.md")).toHaveLength(1);
+    expect(suggestionsForActiveNote("a.md")[0].label).toBe("sur a");
+    noteSession.selectedPath = "b.md";
+    expect(suggestionsForActiveNote("b.md")).toHaveLength(1);
+    expect(suggestionsForActiveNote("b.md")[0].label).toBe("sur b");
+    noteSession.selectedPath = "a.md";
+    expect(suggestionsForActiveNote("a.md")).toHaveLength(1);
+  });
+
+  it("dismissAllSuggestionsForNote keeps suggestions for other notes", () => {
+    pushSuggestion({
+      action: "correct",
+      label: "x",
+      scope: "note",
+      proposedText: "a",
+      originalText: "b",
+      source: "manual",
+      notePath: "a.md",
+    });
+    pushSuggestion({
+      action: "correct",
+      label: "y",
+      scope: "note",
+      proposedText: "c",
+      originalText: "d",
+      source: "manual",
+      notePath: "b.md",
+    });
+    dismissAllSuggestionsForNote("a.md");
+    expect(aiQueue.aiSuggestions).toHaveLength(1);
+    expect(aiQueue.aiSuggestions[0].notePath).toBe("b.md");
   });
 
   it("clearSuggestionsForNote filters by path", () => {

@@ -27,7 +27,7 @@
 </script>
 
 <div
-  class="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-[min(100vw-2rem,22rem)] flex-col gap-2"
+  class="pointer-events-none fixed top-16 left-1/2 z-[100] flex w-[min(100vw-2rem,22rem)] -translate-x-1/2 flex-col gap-2"
   aria-live="polite"
   aria-label="Notifications"
 >

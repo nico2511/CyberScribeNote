@@ -18,6 +18,10 @@
     companionPanelMaxHeight,
     loadCustomPrompt,
     saveCustomPrompt,
+    loadCompanionSkillsOpen,
+    saveCompanionSkillsOpen,
+    loadCompanionVoiceOpen,
+    saveCompanionVoiceOpen,
     defaultCompanionPanelPos,
     type CompanionPanelPos,
     type CompanionPanelSize,
@@ -32,20 +36,12 @@
     suggestions: AiSuggestion[];
     aiLoading: boolean;
     proactiveLoading: boolean;
-    proactiveEnabled: boolean;
-    autoTypoFixEnabled: boolean;
-    autoSummarizeEnabled: boolean;
-    buddyEnabled?: boolean;
     proactiveStatus?: string;
     customTargetLabel?: string;
     notePath?: string | null;
     ollamaAvailable?: boolean;
     onToggleRecord: () => void;
     onContextChange: (value: string) => void;
-    onProactiveToggle: (enabled: boolean) => void;
-    onAutoTypoToggle: (enabled: boolean) => void;
-    onAutoSummarizeToggle: (enabled: boolean) => void;
-    onBuddyToggle?: (enabled: boolean) => void;
     onCustomPrompt: (prompt: string) => void;
     onSkill: (id: SkillId) => void;
     /** Contexte optionnel pour proposer un plan multi-skills à côté du prompt. */
@@ -68,20 +64,12 @@
     suggestions,
     aiLoading,
     proactiveLoading,
-    proactiveEnabled,
-    autoTypoFixEnabled,
-    autoSummarizeEnabled,
-    buddyEnabled = true,
     proactiveStatus = "",
     customTargetLabel = "note entière",
     notePath = null,
     ollamaAvailable = true,
     onToggleRecord,
     onContextChange,
-    onProactiveToggle,
-    onAutoTypoToggle,
-    onAutoSummarizeToggle,
-    onBuddyToggle,
     onCustomPrompt,
     onSkill,
     skillRouteContext = undefined,
@@ -96,6 +84,8 @@
   }: Props = $props();
 
   let contextExpanded = $state(false);
+  let skillsOpen = $state(false);
+  let voiceSectionOpen = $state(false);
   let voiceCommandsOpen = $state(false);
   let customPrompt = $state("");
   let customPromptEl = $state<HTMLTextAreaElement | null>(null);
@@ -151,6 +141,8 @@
     }
     if (wasOpen) return;
     wasOpen = true;
+    skillsOpen = loadCompanionSkillsOpen();
+    voiceSectionOpen = loadCompanionVoiceOpen();
     const size = loadCompanionPanelSize();
     const savedPos = loadCompanionPanelPos() ?? defaultCompanionPanelPos(size);
     const prompt = loadCustomPrompt();
@@ -234,6 +226,16 @@
     saveCompanionPanelPos(pos);
     (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
   }
+
+  function toggleSkillsOpen() {
+    skillsOpen = !skillsOpen;
+    saveCompanionSkillsOpen(skillsOpen);
+  }
+
+  function toggleVoiceSectionOpen() {
+    voiceSectionOpen = !voiceSectionOpen;
+    saveCompanionVoiceOpen(voiceSectionOpen);
+  }
 </script>
 
 {#if open}
@@ -263,7 +265,7 @@
         <h3 class="flex items-center gap-1.5 text-sm font-semibold">
           <span class="inline-flex text-accent-lavender">◈</span> Compagnon IA
         </h3>
-        <p class="text-[10px] text-text-muted">Scribe pixel · skills · dictée</p>
+        <p class="text-[11px] text-text-muted">Scribe pixel · skills · dictée</p>
       </div>
       <div class="flex shrink-0 items-center gap-1">
         <div
@@ -274,7 +276,7 @@
           {#each (["s", "m", "l"] as const) as size (size)}
             <button
               type="button"
-              class="rounded-md px-2 py-0.5 text-[10px] font-semibold transition {panelSize === size
+              class="rounded-md px-2 py-0.5 text-[11px] font-semibold transition {panelSize === size
                 ? 'bg-accent-lavender/35 text-text'
                 : 'text-text-muted hover:bg-surface-muted hover:text-text'}"
               title={COMPANION_SIZE_PRESETS[size].title}
@@ -298,14 +300,14 @@
 
     <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <section class="border-b border-border bg-accent-lavender/10 px-3 py-2.5">
-        <p class="text-[10px] font-semibold uppercase tracking-wide text-accent-lavender">
+        <p class="text-[11px] font-semibold uppercase tracking-wide text-accent-lavender-text">
           Prompt personnalisé
         </p>
         <textarea
           bind:this={customPromptEl}
           class="mt-1.5 w-full resize-none rounded-xl border border-accent-lavender/40 bg-surface px-2 py-1.5 text-xs leading-relaxed outline-none focus:ring-2 focus:ring-accent-lavender"
           rows="3"
-          placeholder="Ex. : Répare le Markdown… Dictez ici (PTT) quand le champ est focalisé."
+          placeholder="Ex. : Répare le Markdown… Dicte ici (PTT) quand le champ est focalisé."
           bind:value={customPrompt}
           oninput={() => saveCustomPrompt(customPrompt)}
           onkeydown={onCustomPromptKeydown}
@@ -313,15 +315,15 @@
           onblur={() => onCustomPromptFocusChange?.(false)}
         ></textarea>
         <div class="mt-1.5 flex items-center justify-between gap-2">
-          <p class="min-w-0 text-[10px] text-text-muted">
+          <p class="min-w-0 text-[11px] text-text-muted">
             Cible : <span class="font-medium text-text">{customTargetLabel}</span>
-            <span class="block text-[9px]">Ctrl+Entrée envoie le prompt tel quel</span>
+            <span class="block text-[11px]">Ctrl+Entrée envoie le prompt tel quel</span>
           </p>
           <div class="flex shrink-0 items-center gap-1">
             {#if aiLoading && aiQueue.activeRequestId}
               <button
                 type="button"
-                class="rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-[10px] font-medium text-danger hover:bg-danger/20"
+                class="rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-[11px] font-medium text-danger hover:bg-danger/20"
                 aria-label="Annuler la requête IA en cours"
                 onclick={() => void cancelOllamaStream()}
               >
@@ -330,7 +332,7 @@
             {/if}
             <button
               type="button"
-              class="btn-accent px-3 py-1.5 text-[10px] disabled:opacity-40"
+              class="btn-accent px-3 py-1.5 text-[11px] disabled:opacity-40"
               disabled={!customPrompt.trim() || aiLoading || proactiveLoading}
               onclick={submitCustomPrompt}
             >
@@ -340,10 +342,10 @@
         </div>
         {#if routedPlan}
           <div class="mt-2 rounded-xl border border-accent-mint/40 bg-accent-mint/10 px-2 py-1.5">
-            <p class="text-[10px] leading-snug text-text">{combineSkillPlan(routedPlan)}</p>
+            <p class="text-[11px] leading-snug text-text">{combineSkillPlan(routedPlan)}</p>
             <button
               type="button"
-              class="mt-1 rounded-lg bg-accent-mint/35 px-2 py-0.5 text-[10px] font-semibold hover:bg-accent-mint/55 disabled:opacity-40"
+              class="mt-1 rounded-lg bg-accent-mint/35 px-2 py-0.5 text-[11px] font-semibold hover:bg-accent-mint/55 disabled:opacity-40"
               disabled={aiLoading || proactiveLoading || !onSkillPlan}
               onclick={() => onSkillPlan?.(routedPlan.skills)}
             >
@@ -351,190 +353,23 @@
             </button>
           </div>
         {/if}
-
-        <p class="mt-3 text-[10px] font-semibold uppercase tracking-wide text-text-muted">
-          Skills rapides
-        </p>
-        <p class="mt-0.5 text-[9px] text-text-muted">
-          Les autres skills passent par le prompt ou Enchaîner{ollamaAvailable ? "." : " (Ollama requis)."}
-        </p>
-        <div class="mt-1.5 space-y-2">
-          {#each [
-            { key: "shape", label: "Forme" },
-            { key: "write", label: "Rédaction" },
-            { key: "connect", label: "Liens" },
-          ] as group (group.key)}
-            {@const skills = skillsInMenu().filter((s) => s.group === group.key)}
-            {#if skills.length}
-              <p class="text-[9px] font-medium uppercase tracking-wide text-text-muted">{group.label}</p>
-              <div class="grid grid-cols-3 gap-1">
-                {#each skills as skill (skill.id)}
-                  <button
-                    type="button"
-                    class="rounded-lg border px-1.5 py-1 text-left transition hover:bg-accent-lavender/25 disabled:opacity-40 {skill.needsLlm
-                      ? 'border-border bg-surface'
-                      : 'border-accent-mint/40 bg-accent-mint/10'}"
-                    disabled={aiLoading || proactiveLoading}
-                    title={skill.hint}
-                    onclick={() => onSkill(skill.id)}
-                  >
-                    <span class="block text-[10px] font-semibold text-text">{skill.label}</span>
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          {/each}
-        </div>
       </section>
 
-      <section class="border-b border-border bg-surface-muted/40 px-3 py-2.5" aria-live="polite">
-      <p class="text-[10px] font-semibold uppercase tracking-wide text-text-muted">Dictée & commandes vocales</p>
-      <div class="mt-2 flex items-center gap-2">
-        <button
-          type="button"
-          class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition hover:scale-[1.02] {recordBtnClass}"
-          onclick={onToggleRecord}
-          title="Dictée · {voiceStatus.hotkey} · {voiceStateLabel}"
-          aria-label="{voiceStateLabel}. Appuyez sur {voiceStatus.hotkey} pour dicter."
-        >
-          <span class="text-xl" class:animate-pulse={voiceStatus.recording}>🎙</span>
-        </button>
-        <div class="min-w-0 flex-1">
-          <p class="text-xs font-medium text-text">{voiceStateLabel}</p>
-          <p class="text-[10px] text-text-muted">
-            {#if voiceStatus.running}
-              {voiceStatus.hotkey} puis « Scribe, corrige » · rappuyez pour envoyer
-            {:else}
-              Réglages → Voix pour activer le worker
-            {/if}
-          </p>
-          {#if voiceStatus.error}
-            <p class="mt-0.5 text-[10px] text-danger">{voiceStatus.error}</p>
-          {/if}
-        </div>
-        <button
-          type="button"
-          class="shrink-0 rounded-xl border px-2.5 py-1.5 text-[10px] font-medium transition {voiceCommandsOpen
-            ? 'border-accent-lavender bg-accent-lavender/25 text-text'
-            : 'border-border bg-surface hover:bg-accent-lavender/15'}"
-          onclick={() => (voiceCommandsOpen = !voiceCommandsOpen)}
-          aria-expanded={voiceCommandsOpen}
-        >
-          🗣 Commandes
-        </button>
+      <div class="flex items-center justify-between border-b border-border bg-surface-muted/30 px-3 py-1.5">
+        <span class="text-[11px] font-medium text-text-muted">
+          {suggestions.length} suggestion{suggestions.length === 1 ? "" : "s"}
+        </span>
+        {#if suggestions.length}
+          <button type="button" class="text-[11px] text-text-muted hover:text-text" onclick={onDismissAll}>
+            Tout ignorer
+          </button>
+        {/if}
       </div>
-      {#if voiceCommandsOpen}
-        <div class="mt-2 max-h-44 overflow-y-auto rounded-xl border border-border bg-surface py-1">
-          {#each voiceCategories as cat (cat)}
-            <div class="px-1 py-0.5">
-              <p class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-text-muted">
-                {VOICE_CATEGORY_LABELS[cat]}
-              </p>
-              {#each commandsFor(cat) as cmd (cmd.phrase)}
-                <div class="mx-1 rounded-md px-2 py-1">
-                  <p class="font-mono text-[10px] text-accent-blue">{cmd.phrase}</p>
-                  <p class="text-[9px] leading-snug text-text-muted">{cmd.description}</p>
-                </div>
-              {/each}
-            </div>
-            {#if cat !== "navigation"}
-              <div class="my-1 border-t border-border/70"></div>
-            {/if}
-          {/each}
-        </div>
-      {/if}
-    </section>
 
-    <section class="border-b border-border px-3 py-2">
-      <p class="text-[10px] font-semibold uppercase tracking-wide text-text-muted">Contexte (dans la note)</p>
-      {#key notePath}
-        {#if noteContext.trim()}
-          <blockquote class="note-context note-context-inline mt-1 rounded-xl px-2 py-1.5 text-[11px] leading-relaxed">
-            {noteContext.trim()}
-          </blockquote>
-        {:else}
-          <p class="mt-1 text-[10px] text-text-muted">Aucun contexte — modifiable en tête de note.</p>
-        {/if}
-        <button
-          type="button"
-          class="mt-1 text-[10px] font-medium text-accent-blue hover:underline"
-          onclick={() => (contextExpanded = !contextExpanded)}
-        >
-          {contextExpanded ? "Masquer le contexte" : "Modifier le contexte"}
-        </button>
-        {#if contextExpanded}
-          <textarea
-            id="note-context-field"
-            class="mt-1 w-full resize-none rounded-xl border border-border bg-surface px-2 py-1.5 text-xs leading-relaxed outline-none focus:ring-1 focus:ring-accent-lavender"
-            rows="2"
-            placeholder="Ex. : runbook, journal, compte-rendu…"
-            value={noteContext}
-            oninput={(e) => onContextChange(e.currentTarget.value)}
-          ></textarea>
-        {/if}
-      {/key}
-
-      <label class="mt-2 flex cursor-pointer items-start gap-2 text-[11px] text-text-muted">
-        <input
-          type="checkbox"
-          class="mt-0.5"
-          checked={buddyEnabled}
-          onchange={(e) => onBuddyToggle?.(e.currentTarget.checked)}
-        />
-        <span>
-          <strong class="text-text">Compagnon pixel</strong> — petit Scribe qui réagit à l'écriture (bulles locales)
-        </span>
-      </label>
-      <label class="mt-2 flex cursor-pointer items-start gap-2 text-[11px] text-text-muted">
-        <input
-          type="checkbox"
-          class="mt-0.5"
-          checked={autoTypoFixEnabled}
-          onchange={(e) => onAutoTypoToggle(e.currentTarget.checked)}
-        />
-        <span>
-          <strong class="text-text">Correction auto des fautes</strong> — règles locales appliquées tout de suite (sauvegarde auto) ; cas difficiles en proposition Ollama
-        </span>
-      </label>
-      <label class="mt-2 flex cursor-pointer items-start gap-2 text-[11px] text-text-muted">
-        <input
-          type="checkbox"
-          class="mt-0.5"
-          checked={proactiveEnabled}
-          onchange={(e) => onProactiveToggle(e.currentTarget.checked)}
-        />
-        <span>
-          <strong class="text-text">Suggestions contextuelles</strong> — corrections orthographiques seulement (opt-in, jamais de reformulation auto)
-        </span>
-      </label>
-      <label class="mt-2 flex cursor-pointer items-start gap-2 text-[11px] text-text-muted">
-        <input
-          type="checkbox"
-          class="mt-0.5"
-          checked={autoSummarizeEnabled}
-          onchange={(e) => onAutoSummarizeToggle(e.currentTarget.checked)}
-        />
-        <span>
-          <strong class="text-text">Résumé automatique</strong> — suggestion d'ajout en fin de note après inactivité (~40 s)
-        </span>
-      </label>
-    </section>
-
-    <div class="flex items-center justify-between border-b border-border px-3 py-1.5">
-      <span class="text-[10px] font-medium text-text-muted">
-        {suggestions.length} suggestion{suggestions.length === 1 ? "" : "s"}
-      </span>
-      {#if suggestions.length}
-        <button type="button" class="text-[10px] text-text-muted hover:text-text" onclick={onDismissAll}>
-          Tout ignorer
-        </button>
-      {/if}
-    </div>
-
-    <div class="space-y-2 px-3 py-2">
+      <div class="space-y-2 border-b border-border px-3 py-2.5">
       {#if aiLoading || proactiveLoading}
         <div class="space-y-1.5">
-          <p class="text-xs text-accent-blue">
+          <p class="text-xs text-accent-blue-text">
             {proactiveLoading ? "Analyse contextuelle…" : "Réflexion en cours…"}
           </p>
           {#if aiLoading && aiQueue.streamPreview}
@@ -558,29 +393,29 @@
       {#each suggestions as s (s.id)}
         <article class="rounded-xl border border-border bg-surface-muted/80 p-2.5">
           <div class="mb-1 flex items-center justify-between gap-2">
-            <span class="text-[10px] font-semibold text-accent-lavender">{s.label}</span>
-            <span class="text-[9px] text-text-muted">
+            <span class="text-[11px] font-semibold text-accent-lavender-text">{s.label}</span>
+            <span class="text-[11px] text-text-muted">
               {s.source === "proactive" ? "auto · " : ""}{s.scope}
             </span>
           </div>
           {#if s.reason}
-            <p class="mb-1.5 text-[10px] leading-snug text-text-muted italic">{s.reason}</p>
+            <p class="mb-1.5 text-[11px] leading-snug text-text-muted italic">{s.reason}</p>
           {/if}
           {#if s.sources?.length}
-            <p class="mb-1.5 text-[9px] leading-snug text-text-muted" title="Notes utilisées pour le contexte RAG">
+            <p class="mb-1.5 text-[11px] leading-snug text-text-muted" title="Notes utilisées pour le contexte RAG">
               Sources : {s.sources.join(" · ")}
             </p>
           {/if}
           {#if s.applyMode === "append" || s.action === "summarize"}
             <div class="mb-2 rounded-lg border border-accent-mint/40 bg-accent-mint/10 px-2 py-1.5">
-              <p class="mb-1 text-[9px] font-semibold uppercase tracking-wide text-accent-mint">
+              <p class="mb-1 text-[11px] font-semibold uppercase tracking-wide text-accent-mint">
                 À ajouter en fin de note
               </p>
               <pre class="whitespace-pre-wrap font-sans text-[11px] leading-relaxed text-text">{s.proposedText}</pre>
             </div>
           {:else if s.applyMode === "tags"}
             <div class="mb-2 rounded-lg border border-accent-blue/40 bg-accent-blue/10 px-2 py-1.5">
-              <p class="mb-1 text-[9px] font-semibold uppercase tracking-wide text-accent-blue">
+              <p class="mb-1 text-[11px] font-semibold uppercase tracking-wide text-accent-blue-text">
                 Tags frontmatter
               </p>
               <pre class="whitespace-pre-wrap font-sans text-[11px] leading-relaxed text-text">{s.proposedText}</pre>
@@ -588,12 +423,12 @@
           {:else if s.proposedText.trim() || s.originalText.trim()}
             <SuggestionDiff originalText={s.originalText} proposedText={s.proposedText} />
           {:else}
-            <p class="mb-2 text-[10px] text-danger">Proposition vide — relancez ou ignorez.</p>
+            <p class="mb-2 text-[11px] text-danger">Proposition vide — relance ou ignore.</p>
           {/if}
           <div class="flex gap-1">
             <button
               type="button"
-              class="flex-1 rounded-lg bg-accent-mint/40 px-2 py-1 text-[10px] font-medium hover:bg-accent-mint/60 disabled:opacity-40"
+              class="flex-1 rounded-lg bg-accent-mint/40 px-2 py-1 text-[11px] font-medium hover:bg-accent-mint/60 disabled:opacity-40"
               disabled={!s.proposedText.trim()}
               onclick={() => onApply(s.id)}
             >
@@ -605,7 +440,7 @@
             </button>
             <button
               type="button"
-              class="rounded-lg border border-border px-2 py-1 text-[10px] hover:bg-surface"
+              class="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-surface"
               onclick={() => onDismiss(s.id)}
             >
               Ignorer
@@ -613,7 +448,152 @@
           </div>
         </article>
       {/each}
-    </div>
+      </div>
+
+      <section class="border-b border-border px-3 py-1">
+        <button
+          type="button"
+          class="flex w-full items-center justify-between gap-2 py-2 text-left"
+          aria-expanded={skillsOpen}
+          onclick={toggleSkillsOpen}
+        >
+          <span class="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Skills rapides</span>
+          <span class="text-xs text-text-muted" aria-hidden="true">{skillsOpen ? "▾" : "▸"}</span>
+        </button>
+        {#if skillsOpen}
+          <p class="pb-2 text-[11px] text-text-muted">
+            Les autres skills passent par le prompt ou Enchaîner{ollamaAvailable ? "." : " (Ollama requis)."}
+          </p>
+          <div class="space-y-2 pb-2.5">
+            {#each [
+              { key: "shape", label: "Forme" },
+              { key: "write", label: "Rédaction" },
+              { key: "connect", label: "Liens" },
+            ] as group (group.key)}
+              {@const skills = skillsInMenu().filter((s) => s.group === group.key)}
+              {#if skills.length}
+                <p class="text-[11px] font-medium uppercase tracking-wide text-text-muted">{group.label}</p>
+                <div class="grid grid-cols-3 gap-1">
+                  {#each skills as skill (skill.id)}
+                    <button
+                      type="button"
+                      class="rounded-lg border px-1.5 py-1 text-left transition hover:bg-accent-lavender/25 disabled:opacity-40 {skill.needsLlm
+                        ? 'border-border bg-surface'
+                        : 'border-accent-mint/40 bg-accent-mint/10'}"
+                      disabled={aiLoading || proactiveLoading}
+                      title={skill.hint}
+                      onclick={() => onSkill(skill.id)}
+                    >
+                      <span class="block text-[11px] font-semibold text-text">{skill.label}</span>
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+            {/each}
+          </div>
+        {/if}
+      </section>
+
+      <section class="border-b border-border bg-surface-muted/40 px-3 py-1" aria-live="polite">
+        <button
+          type="button"
+          class="flex w-full items-center justify-between gap-2 py-2 text-left"
+          aria-expanded={voiceSectionOpen}
+          onclick={toggleVoiceSectionOpen}
+        >
+          <span class="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Dictée & commandes vocales</span>
+          <span class="text-xs text-text-muted" aria-hidden="true">{voiceSectionOpen ? "▾" : "▸"}</span>
+        </button>
+        {#if voiceSectionOpen}
+          <div class="flex items-center gap-2 pb-1">
+            <button
+              type="button"
+              class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition hover:scale-[1.02] {recordBtnClass}"
+              onclick={onToggleRecord}
+              title="Dictée · {voiceStatus.hotkey} · {voiceStateLabel}"
+              aria-label="{voiceStateLabel}. Appuie sur {voiceStatus.hotkey} pour dicter."
+            >
+              <span class="text-xl" class:animate-pulse={voiceStatus.recording}>🎙</span>
+            </button>
+            <div class="min-w-0 flex-1">
+              <p class="text-xs font-medium text-text">{voiceStateLabel}</p>
+              <p class="text-[11px] text-text-muted">
+                {#if voiceStatus.running}
+                  {voiceStatus.hotkey} puis « Scribe, corrige » · rappuie pour envoyer
+                {:else}
+                  Réglages → Voix pour activer le worker
+                {/if}
+              </p>
+              {#if voiceStatus.error}
+                <p class="mt-0.5 text-[11px] text-danger">{voiceStatus.error}</p>
+              {/if}
+            </div>
+            <button
+              type="button"
+              class="shrink-0 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition {voiceCommandsOpen
+                ? 'border-accent-lavender bg-accent-lavender/25 text-text'
+                : 'border-border bg-surface hover:bg-accent-lavender/15'}"
+              onclick={() => (voiceCommandsOpen = !voiceCommandsOpen)}
+              aria-expanded={voiceCommandsOpen}
+            >
+              🗣 Commandes
+            </button>
+          </div>
+          {#if voiceCommandsOpen}
+            <div class="mb-2.5 max-h-44 overflow-y-auto rounded-xl border border-border bg-surface py-1">
+              {#each voiceCategories as cat (cat)}
+                <div class="px-1 py-0.5">
+                  <p class="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                    {VOICE_CATEGORY_LABELS[cat]}
+                  </p>
+                  {#each commandsFor(cat) as cmd (cmd.phrase)}
+                    <div class="mx-1 rounded-md px-2 py-1">
+                      <p class="font-mono text-[11px] text-accent-blue-text">{cmd.phrase}</p>
+                      <p class="text-[11px] leading-snug text-text-muted">{cmd.description}</p>
+                    </div>
+                  {/each}
+                </div>
+                {#if cat !== "navigation"}
+                  <div class="my-1 border-t border-border/70"></div>
+                {/if}
+              {/each}
+            </div>
+          {/if}
+        {/if}
+      </section>
+
+      <section class="border-b border-border px-3 py-2.5">
+        <p class="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Contexte (dans la note)</p>
+        {#key notePath}
+          {#if noteContext.trim()}
+            <blockquote class="note-context note-context-inline mt-1 rounded-xl px-2 py-1.5 text-[11px] leading-relaxed">
+              {noteContext.trim()}
+            </blockquote>
+          {:else}
+            <p class="mt-1 text-[11px] text-text-muted">Aucun contexte — modifiable en tête de note.</p>
+          {/if}
+          <button
+            type="button"
+            class="mt-1 text-[11px] font-medium text-accent-blue-text hover:underline"
+            onclick={() => (contextExpanded = !contextExpanded)}
+          >
+            {contextExpanded ? "Masquer le contexte" : "Modifier le contexte"}
+          </button>
+          {#if contextExpanded}
+            <textarea
+              id="note-context-field"
+              class="mt-1 w-full resize-none rounded-xl border border-border bg-surface px-2 py-1.5 text-xs leading-relaxed outline-none focus:ring-1 focus:ring-accent-lavender"
+              rows="2"
+              placeholder="Ex. : runbook, journal, compte-rendu…"
+              value={noteContext}
+              oninput={(e) => onContextChange(e.currentTarget.value)}
+            ></textarea>
+          {/if}
+        {/key}
+        <p class="mt-2 text-[11px] text-text-muted">
+          Options d'assistant (corrections, résumé, Scribe pixel) : <strong class="text-text">Ctrl+,</strong> → Assistant.
+        </p>
+      </section>
     </div>
   </div>
 {/if}
