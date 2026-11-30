@@ -1,5 +1,6 @@
 import { invoke } from "$lib/tauri/api";
 import type { SearchResult } from "$lib/types";
+import { loadRecentNotes, recentEntriesToSearchResults } from "./recentNotes";
 
 export const searchSession = $state({
   open: false,
@@ -11,11 +12,15 @@ export const searchSession = $state({
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let searchSeq = 0;
 
+function refreshRecentResults(): void {
+  searchSession.results = recentEntriesToSearchResults(loadRecentNotes());
+  searchSession.loading = false;
+}
+
 export function openSearchPanel(): void {
   searchSession.open = true;
   searchSession.query = "";
-  searchSession.results = [];
-  searchSession.loading = false;
+  refreshRecentResults();
 }
 
 export function closeSearchPanel(): void {
@@ -27,8 +32,7 @@ export async function runVaultSearch(q: string): Promise<void> {
   if (searchTimer) clearTimeout(searchTimer);
   if (!q.trim()) {
     searchSeq += 1;
-    searchSession.results = [];
-    searchSession.loading = false;
+    refreshRecentResults();
     return;
   }
   const seq = ++searchSeq;

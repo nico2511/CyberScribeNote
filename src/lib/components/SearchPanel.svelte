@@ -1,6 +1,11 @@
 <script lang="ts">
   import type { SearchResult } from "$lib/types";
   import PixelIcon from "./PixelIcon.svelte";
+  import {
+    clampSearchHighlight,
+    defaultSearchHighlight,
+    moveSearchHighlight,
+  } from "$lib/stores/searchListNav";
 
   interface Props {
     open: boolean;
@@ -15,6 +20,11 @@
   let { open, query, results, loading, onQueryChange, onSelect, onClose }: Props = $props();
 
   let inputEl = $state<HTMLInputElement | null>(null);
+  let listEl = $state<HTMLUListElement | null>(null);
+  let activeIndex = $state(-1);
+
+  const trimmedQuery = $derived(query.trim());
+  const showRecents = $derived(!trimmedQuery && results.length > 0);
 
   $effect(() => {
     if (open && inputEl) {
@@ -23,11 +33,50 @@
     }
   });
 
+  $effect(() => {
+    void open;
+    void results.length;
+    void trimmedQuery;
+    activeIndex = defaultSearchHighlight(results.length);
+  });
+
+  $effect(() => {
+    if (activeIndex < 0 || !listEl) return;
+    const row = listEl.querySelector<HTMLElement>(`[data-search-idx="${activeIndex}"]`);
+    row?.scrollIntoView({ block: "nearest" });
+  });
+
+  function selectActive() {
+    const hit = results[activeIndex];
+    if (hit) onSelect(hit.path);
+  }
+
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
+      return;
     }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      activeIndex = moveSearchHighlight(activeIndex, 1, results.length);
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      activeIndex = moveSearchHighlight(activeIndex, -1, results.length);
+      return;
+    }
+    if (e.key === "Enter") {
+      if (results.length === 0) return;
+      e.preventDefault();
+      if (activeIndex < 0) activeIndex = 0;
+      selectActive();
+    }
+  }
+
+  function onMouseEnterRow(index: number) {
+    activeIndex = clampSearchHighlight(index, results.length);
   }
 </script>
 
@@ -64,16 +113,25 @@
       <div class="max-h-80 overflow-y-auto">
         {#if loading}
           <p class="px-4 py-6 text-center text-sm text-text-muted">Recherche…</p>
-        {:else if query.trim() && results.length === 0}
+        {:else if trimmedQuery && results.length === 0}
           <p class="px-4 py-6 text-center text-sm text-text-muted">Aucun résultat</p>
         {:else if results.length > 0}
-          <ul>
-            {#each results as result (result.path)}
+          {#if showRecents}
+            <p class="border-b border-border/60 px-4 py-2 text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+              Notes récentes
+            </p>
+          {/if}
+          <ul bind:this={listEl}>
+            {#each results as result, idx (result.path)}
               <li>
                 <button
                   type="button"
-                  class="flex w-full flex-col gap-0.5 border-b border-border/50 px-4 py-3 text-left transition hover:bg-surface-muted"
+                  data-search-idx={idx}
+                  class="flex w-full flex-col gap-0.5 border-b border-border/50 px-4 py-3 text-left transition hover:bg-surface-muted {activeIndex === idx
+                    ? 'bg-accent-blue/15 ring-1 ring-inset ring-accent-blue/40'
+                    : ''}"
                   onclick={() => onSelect(result.path)}
+                  onmouseenter={() => onMouseEnterRow(idx)}
                 >
                   <span class="text-sm font-medium">{result.title}</span>
                   <span class="truncate text-xs text-text-muted">{result.snippet || result.path}</span>
