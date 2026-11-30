@@ -8,6 +8,7 @@
     panelOpen?: boolean;
     onAction: (action: BuddyAction) => void;
     onOpenCompanion: () => void;
+    onOpenPalette?: () => void;
     onDismissTip: () => void;
   }
 
@@ -18,6 +19,7 @@
     panelOpen = false,
     onAction,
     onOpenCompanion,
+    onOpenPalette,
     onDismissTip,
   }: Props = $props();
 
@@ -30,9 +32,17 @@
     warn: "signale un souci",
   };
 
+  function openPrimary() {
+    if (onOpenPalette) {
+      onOpenPalette();
+      return;
+    }
+    onOpenCompanion();
+  }
+
   function runTipAction() {
     if (!tip?.action) {
-      onOpenCompanion();
+      openPrimary();
       return;
     }
     onAction(tip.action);
@@ -80,8 +90,8 @@
       class="buddy-sprite relative flex h-14 w-14 items-center justify-center rounded-2xl border border-border bg-surface-muted transition hover:scale-[1.04] focus:outline-none focus:ring-2 focus:ring-accent-lavender"
       style:box-shadow="var(--shadow)"
       title="Scribe — {moodLabel[mood]}"
-      aria-label="Compagnon Scribe, {moodLabel[mood]}. Ouvrir le panneau."
-      onclick={onOpenCompanion}
+      aria-label="Compagnon Scribe, {moodLabel[mood]}. Ouvrir la palette Scribe."
+      onclick={openPrimary}
     >
       <!-- Sprite 16×16 pixel-art, mis à l'échelle -->
       <svg

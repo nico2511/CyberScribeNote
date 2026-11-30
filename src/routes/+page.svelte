@@ -40,7 +40,7 @@
   } from "$lib/stores/companion";
   import { type AiActionRequest, type TextSelection } from "$lib/voice/commands";
   import { type SkillId } from "$lib/ai/skills";
-  import type { SkillRouteInput } from "$lib/ai/skillRouter";
+  import { routeSkillsFromIntent, type SkillRouteInput } from "$lib/ai/skillRouter";
   import { runSkillSequence } from "$lib/app/skillPlan";
   import type { BuddyAction } from "$lib/ai/scribeBuddy";
   import {
@@ -59,6 +59,11 @@
     closeSearchPanel,
     runVaultSearch,
   } from "$lib/stores/searchSession.svelte";
+  import {
+    scribePaletteSession,
+    openScribePalette,
+    closeScribePalette,
+  } from "$lib/stores/scribePaletteSession.svelte";
   import { applySuggestion as applyAiSuggestion } from "$lib/app/applySuggestion";
   import { processVoiceTranscript } from "$lib/app/voiceTranscriptHandler";
   import {
@@ -570,6 +575,47 @@
     }
   }
 
+  function openScribePaletteFromPage(initialQuery = "") {
+    if (!noteSession.selectedPath) return;
+    openScribePalette(initialQuery);
+  }
+
+  function handleBuddyPrimaryOpen() {
+    const pendingSuggestions = suggestionsForActiveNote(noteSession.selectedPath).length > 0;
+    const pendingIssues = aiQueue.companionIssues.some(
+      (i) => !i.notePath || i.notePath === noteSession.selectedPath,
+    );
+    if (pendingSuggestions || pendingIssues) setCompanionOpen(true);
+    else openScribePaletteFromPage();
+  }
+
+  function handleScribePaletteQuery(q: string) {
+    scribePaletteSession.query = q;
+  }
+
+  async function handleScribePaletteSkill(id: SkillId) {
+    closeScribePalette();
+    await handleSkill(id);
+  }
+
+  async function handleScribePaletteBrain(instruction: string) {
+    closeScribePalette();
+    const plan = routeSkillsFromIntent({ text: instruction, ...skillRouteContext });
+    if (plan && plan.skills.length >= 2 && plan.confidence >= 0.68) {
+      await handleSkillPlan(plan.skills);
+    } else if (plan?.skills.length === 1) {
+      await handleSkill(plan.skills[0]);
+    } else {
+      await handleCustomPrompt(instruction);
+    }
+  }
+
+  async function handleScribePaletteFreePrompt(instruction: string) {
+    closeScribePalette();
+    setCompanionOpen(true);
+    await handleCustomPrompt(instruction);
+  }
+
   function scheduleNoteScan(delayMs = 5000) {
     if (!noteSession.selectedPath) return;
     if (isAiQuiet()) return;
@@ -709,6 +755,13 @@
       e.preventDefault();
       if (searchSession.open) closeSearchPanel();
       else openSearchPanel();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (!noteSession.selectedPath) return;
+      if (scribePaletteSession.open) closeScribePalette();
+      else openScribePaletteFromPage();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key === ",") {
@@ -888,6 +941,9 @@
         onDictationConsumed={() => (voiceSession.pendingDictation = null)}
         {focusMode}
         onExitFocus={exitFocusMode}
+        scribePaletteOpen={scribePaletteSession.open}
+        onOpenScribePalette={() => openScribePaletteFromPage()}
+        onSkill={(id) => void handleSkill(id)}
       />
     {:else}
       <AppNoteEmptyState
@@ -963,7 +1019,17 @@
   buddyPanelOpen={aiQueue.companionOpen}
   onBuddyAction={handleBuddyAction}
   onOpenCompanion={() => setCompanionOpen(true)}
+  onOpenScribePalette={() => openScribePaletteFromPage()}
+  onBuddyOpenPalette={handleBuddyPrimaryOpen}
   onDismissBuddyTip={dismissBuddyTip}
+  scribePaletteOpen={scribePaletteSession.open}
+  scribePaletteQuery={scribePaletteSession.query}
+  scribePaletteHasSelection={!!editorSelection?.text}
+  onScribePaletteQuery={handleScribePaletteQuery}
+  onScribePaletteSkill={(id) => void handleScribePaletteSkill(id)}
+  onScribePaletteBrain={(text) => void handleScribePaletteBrain(text)}
+  onScribePaletteFreePrompt={(text) => void handleScribePaletteFreePrompt(text)}
+  onScribePaletteClose={closeScribePalette}
   {setupOpen}
   onSetupComplete={() => {
     setupOpen = false;

@@ -4,6 +4,7 @@
   import VoiceOverlay from "$lib/components/VoiceOverlay.svelte";
   import AiCompanionPanel from "$lib/components/AiCompanionPanel.svelte";
   import ScribeBuddy from "$lib/components/ScribeBuddy.svelte";
+  import ScribePalette from "$lib/components/ScribePalette.svelte";
   import WelcomeSplash from "$lib/components/WelcomeSplash.svelte";
   import SetupWizard from "$lib/components/SetupWizard.svelte";
   import NoteHistoryPanel from "$lib/components/NoteHistoryPanel.svelte";
@@ -74,7 +75,17 @@
     buddyPanelOpen: boolean;
     onBuddyAction: (action: BuddyAction) => void;
     onOpenCompanion: () => void;
+    onOpenScribePalette: () => void;
+    onBuddyOpenPalette: () => void;
     onDismissBuddyTip: () => void;
+    scribePaletteOpen: boolean;
+    scribePaletteQuery: string;
+    scribePaletteHasSelection: boolean;
+    onScribePaletteQuery: (q: string) => void;
+    onScribePaletteSkill: (id: SkillId) => void;
+    onScribePaletteBrain: (instruction: string) => void;
+    onScribePaletteFreePrompt: (instruction: string) => void;
+    onScribePaletteClose: () => void;
     setupOpen: boolean;
     onSetupComplete: () => void;
     splashOpen: boolean;
@@ -141,7 +152,17 @@
     buddyPanelOpen,
     onBuddyAction,
     onOpenCompanion,
+    onOpenScribePalette,
+    onBuddyOpenPalette,
     onDismissBuddyTip,
+    scribePaletteOpen,
+    scribePaletteQuery,
+    scribePaletteHasSelection,
+    onScribePaletteQuery,
+    onScribePaletteSkill,
+    onScribePaletteBrain,
+    onScribePaletteFreePrompt,
+    onScribePaletteClose,
     setupOpen,
     onSetupComplete,
     splashOpen,
@@ -215,6 +236,19 @@
   {onCustomPromptFocusChange}
   {dictationToPrompt}
   {onDictationToPromptConsumed}
+  onOpenScribePalette={onOpenScribePalette}
+/>
+
+<ScribePalette
+  open={scribePaletteOpen}
+  query={scribePaletteQuery}
+  hasSelection={scribePaletteHasSelection}
+  {ollamaAvailable}
+  onQueryChange={onScribePaletteQuery}
+  onSkill={onScribePaletteSkill}
+  onBrain={onScribePaletteBrain}
+  onFreePrompt={onScribePaletteFreePrompt}
+  onClose={onScribePaletteClose}
 />
 
 {#if notePath}
@@ -225,6 +259,7 @@
     panelOpen={buddyPanelOpen}
     onAction={onBuddyAction}
     {onOpenCompanion}
+    onOpenPalette={onBuddyOpenPalette}
     onDismissTip={onDismissBuddyTip}
   />
 {/if}
