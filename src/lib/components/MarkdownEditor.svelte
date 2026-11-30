@@ -14,6 +14,8 @@
   import TableHeader from "@tiptap/extension-table-header";
   import TableCell from "@tiptap/extension-table-cell";
   import EditorContextMenu from "./EditorContextMenu.svelte";
+  import EditorBubbleMenu from "./EditorBubbleMenu.svelte";
+  import type { SkillId } from "$lib/ai/skills";
   import OutlinePanel from "./OutlinePanel.svelte";
   import MarkdownFormatToolbar from "./MarkdownFormatToolbar.svelte";
   import MarkdownEditorNoteHeader from "./MarkdownEditorNoteHeader.svelte";
@@ -79,6 +81,9 @@
     onDictationConsumed?: () => void;
     focusMode?: boolean;
     onExitFocus?: () => void;
+    scribePaletteOpen?: boolean;
+    onOpenScribePalette?: () => void;
+    onSkill?: (id: SkillId) => void;
   }
 
   let {
@@ -121,6 +126,9 @@
     onDictationConsumed,
     focusMode = false,
     onExitFocus,
+    scribePaletteOpen = false,
+    onOpenScribePalette,
+    onSkill,
   }: Props = $props();
 
   let editorHost = $state<HTMLDivElement | null>(null);
@@ -136,6 +144,9 @@
   let proactiveTimer: ReturnType<typeof setTimeout> | null = null;
   let autoTypoTimer: ReturnType<typeof setTimeout> | null = null;
   let imageSelected = $state(false);
+  let bubbleVisible = $state(false);
+  let bubbleX = $state(0);
+  let bubbleY = $state(0);
 
   function fullMarkdownFromEditor(): string {
     if (!editor) return content;
@@ -228,6 +239,24 @@
     selection = { start: startOffset, end: endOffset, text };
     selectionPinned = false;
     onSelectionChange?.(selection);
+    updateBubbleFromSelection();
+  }
+
+  function updateBubbleFromSelection() {
+    if (!editor || editorMenuOpen || scribePaletteOpen || focusMode) {
+      bubbleVisible = false;
+      return;
+    }
+    const { from, to, empty } = editor.state.selection;
+    if (empty || imageSelected || !selection?.text.trim()) {
+      bubbleVisible = false;
+      return;
+    }
+    const start = editor.view.coordsAtPos(from);
+    const end = editor.view.coordsAtPos(to);
+    bubbleX = (start.left + end.right) / 2;
+    bubbleY = start.top;
+    bubbleVisible = true;
   }
 
   /** Convert a ProseMirror position to an approximate markdown body offset. */
@@ -407,6 +436,46 @@
     selectionPinned = !!selection;
   }
 
+  function openScribePaletteFromEditor() {
+    readSelectionFromEditor();
+    selectionPinned = !!selection;
+    bubbleVisible = false;
+    onOpenScribePalette?.();
+  }
+
+  function bubbleReformulate() {
+    const target = selection;
+    selectionPinned = false;
+    bubbleVisible = false;
+    onAiAction({ action: "reformulate", selection: target ?? undefined });
+    selection = null;
+    onSelectionChange?.(null);
+  }
+
+  function bubbleCorrect() {
+    const target = selection;
+    selectionPinned = false;
+    bubbleVisible = false;
+    onAiAction({ action: "correct", selection: target ?? undefined });
+    selection = null;
+    onSelectionChange?.(null);
+  }
+
+  function bubbleShorten() {
+    selectionPinned = !!selection;
+    bubbleVisible = false;
+    onSkill?.("shorten");
+  }
+
+  $effect(() => {
+    if (scribePaletteOpen) {
+      prepareAiMenu();
+      bubbleVisible = false;
+    } else if (!editorMenuOpen) {
+      updateBubbleFromSelection();
+    }
+  });
+
   function clearAiMenuPin() {
     selectionPinned = false;
   }
@@ -438,11 +507,13 @@
     selectionPinned = !!selection;
     editorMenuPos = { x: e.clientX, y: e.clientY };
     editorMenuOpen = true;
+    bubbleVisible = false;
   }
 
   function closeEditorContextMenu() {
     editorMenuOpen = false;
     selectionPinned = false;
+    updateBubbleFromSelection();
   }
 
   function runClipboardCommand(command: "cut" | "copy" | "paste") {
@@ -910,6 +981,7 @@
       onPrepareAiMenu={prepareAiMenu}
       onAiMenuClosed={clearAiMenuPin}
       onAiRun={handleAiRun}
+      onOpenScribePalette={openScribePaletteFromEditor}
     />
   </header>
 
@@ -928,6 +1000,20 @@
   >
     <div class="composer-reading-column flex w-full justify-center px-4 py-4 sm:px-8">
       <div bind:this={editorHost} class="tiptap-host w-full"></div>
+      <EditorBubbleMenu
+        visible={bubbleVisible && !editorMenuOpen && !scribePaletteOpen}
+        x={bubbleX}
+        y={bubbleY}
+        {ollamaAvailable}
+        {aiLoading}
+        onReformulate={bubbleReformulate}
+        onCorrect={bubbleCorrect}
+        onShorten={bubbleShorten}
+        onOpenPalette={openScribePaletteFromEditor}
+        onBold={() => void handleContextFormat("bold")}
+        onItalic={() => void handleContextFormat("italic")}
+        onLink={() => void handleContextFormat("link")}
+      />
     </div>
     {#if focusMode}
       <button
@@ -953,6 +1039,7 @@
     onPaste={pasteFromContextMenu}
     onAction={handleEditorMenuAction}
     onFormat={handleContextFormat}
+    onOpenScribePalette={openScribePaletteFromEditor}
     onClose={closeEditorContextMenu}
   />
 </section>

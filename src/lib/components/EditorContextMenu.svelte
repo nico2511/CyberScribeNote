@@ -31,6 +31,7 @@
     onPaste: () => void;
     onAction: (request: AiActionRequest) => void;
     onFormat: (action: FormatAction) => void;
+    onOpenScribePalette?: () => void;
     onClose: () => void;
   }
 
@@ -47,6 +48,7 @@
     onPaste,
     onAction,
     onFormat,
+    onOpenScribePalette,
     onClose,
   }: Props = $props();
 
@@ -150,6 +152,19 @@
         {hasSelection ? "Cible : sélection" : "Cible : note entière"} · suggestion latérale
       </p>
     </div>
+
+    <button
+      type="button"
+      class="block w-full border-b border-border px-3 py-2 text-left transition hover:bg-accent-lavender/20"
+      role="menuitem"
+      onclick={() => {
+        onOpenScribePalette?.();
+        onClose();
+      }}
+    >
+      <span class="block text-xs font-semibold text-accent-lavender">✦ Palette Scribe…</span>
+      <span class="block text-[10px] text-text-muted">Ctrl+K · consigne libre et skills</span>
+    </button>
 
     {#if !ollamaAvailable}
       <p class="px-3 py-2 text-xs text-text-muted">Ollama hors ligne</p>

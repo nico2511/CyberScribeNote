@@ -22,6 +22,7 @@
     onPrepareAiMenu: () => void;
     onAiMenuClosed: () => void;
     onAiRun: (action: AiAction, translateTo?: TranslateLang) => void;
+    onOpenScribePalette?: () => void;
   }
 
   let {
@@ -43,6 +44,7 @@
     onPrepareAiMenu,
     onAiMenuClosed,
     onAiRun,
+    onOpenScribePalette,
   }: Props = $props();
 
   let aiMenuOpen = $state(false);
@@ -190,6 +192,22 @@
         class="absolute right-0 top-full z-[80] mt-1 min-w-[13rem] overflow-hidden rounded-xl border border-border bg-surface py-1 shadow-lg"
         style:box-shadow="var(--shadow)"
       >
+        <button
+          type="button"
+          role="menuitem"
+          class="block w-full border-b border-border px-3 py-2 text-left transition hover:bg-accent-lavender/20"
+          onclick={(e) => {
+            e.stopPropagation();
+            aiMenuOpen = false;
+            translateMenuOpen = false;
+            onAiMenuClosed();
+            onPrepareAiMenu();
+            onOpenScribePalette?.();
+          }}
+        >
+          <span class="block text-xs font-semibold text-accent-lavender">Palette Scribe…</span>
+          <span class="block text-[10px] text-text-muted">Ctrl+K · tous les skills</span>
+        </button>
         {#if !ollamaAvailable}
           <p class="border-b border-border px-3 py-2 text-xs text-text-muted">
             Ollama hors ligne — ouvrez les Réglages pour démarrer.

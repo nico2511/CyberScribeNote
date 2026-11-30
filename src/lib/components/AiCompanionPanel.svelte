@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { AiCompanionIssue, AiCompanionRetryContext, AiSuggestion, RagSourceRef, VoiceStatus } from "$lib/types";
   import SuggestionDiff from "$lib/components/SuggestionDiff.svelte";
-  import { skillsInMenu, type SkillId } from "$lib/ai/skills";
+  import { type SkillId } from "$lib/ai/skills";
+  import { favoriteSkills } from "$lib/ai/scribeCatalog";
   import { combineSkillPlan, routeSkillsFromIntent, type SkillRouteInput } from "$lib/ai/skillRouter";
   import {
     VOICE_CATEGORY_LABELS,
@@ -59,6 +60,7 @@
     /** Fragment de dictée à coller dans le prompt custom (id pour rejouer). */
     dictationToPrompt?: { text: string; id: number } | null;
     onDictationToPromptConsumed?: () => void;
+    onOpenScribePalette?: () => void;
   }
 
   let {
@@ -89,6 +91,7 @@
     onCustomPromptFocusChange,
     dictationToPrompt = null,
     onDictationToPromptConsumed,
+    onOpenScribePalette,
   }: Props = $props();
 
   let contextExpanded = $state(false);
@@ -559,35 +562,28 @@
         </button>
         {#if skillsOpen}
           <p class="pb-2 text-[11px] text-text-muted">
-            Les autres skills passent par le prompt ou Enchaîner{ollamaAvailable ? "." : " (Ollama requis)."}
+            Favoris du catalogue{ollamaAvailable ? "." : " (Ollama requis pour exécuter)."}
           </p>
-          <div class="space-y-2 pb-2.5">
-            {#each [
-              { key: "shape", label: "Forme" },
-              { key: "write", label: "Rédaction" },
-              { key: "connect", label: "Liens" },
-            ] as group (group.key)}
-              {@const skills = skillsInMenu().filter((s) => s.group === group.key)}
-              {#if skills.length}
-                <p class="text-[11px] font-medium uppercase tracking-wide text-text-muted">{group.label}</p>
-                <div class="grid grid-cols-3 gap-1">
-                  {#each skills as skill (skill.id)}
-                    <button
-                      type="button"
-                      class="rounded-lg border px-1.5 py-1 text-left transition hover:bg-accent-lavender/25 disabled:opacity-40 {skill.needsLlm
-                        ? 'border-border bg-surface'
-                        : 'border-accent-mint/40 bg-accent-mint/10'}"
-                      disabled={aiLoading || proactiveLoading}
-                      title={skill.hint}
-                      onclick={() => onSkill(skill.id)}
-                    >
-                      <span class="block text-[11px] font-semibold text-text">{skill.label}</span>
-                    </button>
-                  {/each}
-                </div>
-              {/if}
+          <div class="grid grid-cols-3 gap-1 pb-2">
+            {#each favoriteSkills() as skill (skill.id)}
+              <button
+                type="button"
+                class="rounded-lg border border-border bg-surface px-1.5 py-1 text-left transition hover:bg-accent-lavender/25 disabled:opacity-40"
+                disabled={aiLoading || proactiveLoading || !ollamaAvailable}
+                title={skill.hint}
+                onclick={() => onSkill(skill.id)}
+              >
+                <span class="block text-[11px] font-semibold text-text">{skill.label}</span>
+              </button>
             {/each}
           </div>
+          <button
+            type="button"
+            class="mb-2.5 w-full rounded-lg border border-dashed border-accent-lavender/50 bg-accent-lavender/10 px-2 py-1.5 text-left text-[11px] font-medium text-accent-lavender transition hover:bg-accent-lavender/20"
+            onclick={() => onOpenScribePalette?.()}
+          >
+            Tous les skills (Ctrl+K)
+          </button>
         {/if}
       </section>
 
