@@ -135,6 +135,8 @@ export interface AiSuggestion {
   planStepIndex?: number;
   /** Nombre total d'étapes du plan. */
   planStepCount?: number;
+  /** Proposition issue d'une recherche vault (Ctrl+T) — visible même hors note active. */
+  vaultScope?: boolean;
 }
 
 export interface RagSourceRef {
@@ -147,7 +149,12 @@ export interface RagSourceRef {
 export type AiCompanionRetryContext =
   | { kind: "aiAction"; request: import("$lib/voice/commands").AiActionRequest }
   | { kind: "skill"; skillId: import("$lib/ai/skills").SkillId }
-  | { kind: "customPrompt"; instruction: string };
+  | { kind: "customPrompt"; instruction: string }
+  | {
+      kind: "vaultAsk";
+      query: string;
+      candidates: import("$lib/app/vaultAskContext").VaultAskCandidate[];
+    };
 
 export interface AiCompanionIssue {
   id: string;

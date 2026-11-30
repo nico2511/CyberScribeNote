@@ -8,6 +8,8 @@ export const aiQueue = $state({
   aiSuggestions: [] as AiSuggestion[],
   proactiveLoading: false,
   companionOpen: false,
+  /** Incrémenté pour forcer l'onglet Propositions dans le Compagnon. */
+  companionFocusProposals: 0,
   activeRequestId: null as string | null,
   streamPreview: "",
   streamCancelled: false,
@@ -76,11 +78,16 @@ export function pushSuggestion(
   aiQueue.aiSuggestions = [
     suggestion,
     ...aiQueue.aiSuggestions.filter((s) => {
+      if (s.vaultScope) return true;
       if (s.notePath && s.notePath !== path) return true;
       return !s.notePath || s.notePath === path;
     }),
   ].slice(0, 12);
   return suggestion;
+}
+
+export function focusCompanionProposals(): void {
+  aiQueue.companionFocusProposals += 1;
 }
 
 export function dismissSuggestion(id: string): void {
@@ -151,8 +158,11 @@ export function clearSuggestionsForNote(path: string | null): void {
 
 /** Suggestions visibles pour la note active (les autres restent en mémoire). */
 export function suggestionsForActiveNote(path: string | null): AiSuggestion[] {
-  if (!path) return [];
-  return aiQueue.aiSuggestions.filter((s) => !s.notePath || s.notePath === path);
+  const vault = aiQueue.aiSuggestions.filter((s) => s.vaultScope);
+  if (!path) return vault;
+  return aiQueue.aiSuggestions.filter(
+    (s) => s.vaultScope || !s.notePath || s.notePath === path,
+  );
 }
 
 export function dismissAllSuggestionsForNote(path: string | null): void {
@@ -183,6 +193,7 @@ export function resetAiQueue(): void {
   aiQueue.streamPreview = "";
   aiQueue.streamCancelled = false;
   aiQueue.streamPreviewDone = false;
+  aiQueue.companionFocusProposals = 0;
   aiQuietUntil = 0;
   aiBusyDepth = 0;
 }
