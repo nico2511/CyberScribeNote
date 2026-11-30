@@ -1,3 +1,4 @@
+import { withParagraphAnchor } from "$lib/ai/suggestionAnchors";
 import type { AiCompanionIssue, AiSuggestion } from "$lib/types";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 
@@ -49,11 +50,17 @@ export function isAiQuiet(): boolean {
 
 export function pushSuggestion(
   partial: Omit<AiSuggestion, "id"> & { id?: string },
+  contentForAnchor?: string,
 ): void {
   const path = partial.notePath ?? noteSession.selectedPath ?? undefined;
+  const anchorSource =
+    contentForAnchor ?? (partial.selection && !partial.paragraphAnchor ? noteSession.content : undefined);
+  const enriched = anchorSource
+    ? withParagraphAnchor(anchorSource, { ...partial, notePath: path })
+    : partial;
   const suggestion: AiSuggestion = {
     id: partial.id ?? crypto.randomUUID(),
-    ...partial,
+    ...enriched,
     notePath: path,
   };
   aiQueue.aiSuggestions = [
@@ -67,6 +74,15 @@ export function pushSuggestion(
 
 export function dismissSuggestion(id: string): void {
   aiQueue.aiSuggestions = aiQueue.aiSuggestions.filter((s) => s.id !== id);
+}
+
+export function updateSuggestion(
+  id: string,
+  patch: Partial<Omit<AiSuggestion, "id">>,
+): void {
+  aiQueue.aiSuggestions = aiQueue.aiSuggestions.map((s) =>
+    s.id === id ? { ...s, ...patch } : s,
+  );
 }
 
 const COMPANION_ISSUE_MAX = 8;

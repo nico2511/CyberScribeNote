@@ -123,6 +123,10 @@ export interface AiSuggestion {
   /** Métadonnées RAG pour ouvrir la note et afficher un extrait au survol. */
   sourceRefs?: RagSourceRef[];
   selection?: { start: number; end: number; text: string };
+  /** Nombre de fois que la proposition a été ajustée (max 2). */
+  revisionCount?: number;
+  /** Texte du paragraphe au moment de la proposition — pour rebaser la sélection. */
+  paragraphAnchor?: string;
 }
 
 export interface RagSourceRef {

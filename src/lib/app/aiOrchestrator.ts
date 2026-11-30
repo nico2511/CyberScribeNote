@@ -50,7 +50,12 @@ import {
   pushCompanionIssue,
   pushSuggestion,
   stillCurrentAiRequest,
+  updateSuggestion,
 } from "$lib/stores/aiQueue.svelte";
+import {
+  buildAdjustmentInstruction,
+  MAX_SUGGESTION_REVISIONS,
+} from "$lib/ai/proposalIteration";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 import { notify } from "$lib/stores/notifications";
 import type { AiAction, VaultEntry } from "$lib/types";
@@ -891,6 +896,104 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
       promptHint: trimmedInstruction,
       retry: { kind: "customPrompt", instruction: trimmedInstruction },
     });
+  } finally {
+    clearOllamaStream();
+    endAiRequest(requestId);
+  }
+}
+
+export async function runSuggestionAdjustment(
+  deps: AiOrchestratorDeps,
+  suggestionId: string,
+  userAdjustment: string,
+): Promise<void> {
+  const adjustment = userAdjustment.trim().slice(0, 800);
+  if (!adjustment) return;
+
+  const suggestion = aiQueue.aiSuggestions.find((s) => s.id === suggestionId);
+  if (!suggestion) return;
+
+  const rev = suggestion.revisionCount ?? 0;
+  if (rev >= MAX_SUGGESTION_REVISIONS) {
+    deps.setStatus("Limite d'ajustements atteinte pour cette proposition.");
+    return;
+  }
+
+  if (aiQueue.aiLoading || aiQueue.proactiveLoading) {
+    deps.setStatus("Une requête IA est déjà en cours — attendez la fin.");
+    return;
+  }
+
+  if (!deps.selectedPath) return;
+  if (suggestion.notePath && suggestion.notePath !== deps.selectedPath) {
+    deps.setStatus("Cette proposition ne concerne pas la note active.");
+    return;
+  }
+
+  const target = suggestion.proposedText.trim();
+  if (!target) {
+    deps.setStatus("Proposition vide — impossible d'ajuster.");
+    return;
+  }
+
+  const epoch = noteSession.aiEpoch;
+  const pathAtStart = deps.selectedPath;
+  const requestId = newAiStreamRequestId();
+  beginAiRequest({ requestId });
+  aiQueue.companionOpen = true;
+
+  try {
+    if (!deps.ollamaAvailable) {
+      const started = await deps.ensureOllamaRunning(true);
+      if (!started) {
+        deps.openSettings();
+        deps.setStatus("Configurez ou démarrez Ollama dans les réglages.");
+        return;
+      }
+    }
+
+    deps.setStatus("Ajustement de la proposition…");
+    const instruction = buildAdjustmentInstruction(adjustment);
+    const packed = packContentForAi(target);
+    const result = await invokeOllamaStreamCommand(
+      "ollama_custom_prompt_stream",
+      {
+        instruction,
+        content: packed.text,
+        model: deps.activeModel,
+        noteContext: deps.noteContext.trim() || null,
+        ragContext: null,
+        mode: "transform",
+      },
+      requestId,
+    );
+
+    if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
+    if (aiStreamWasCancelled()) {
+      deps.setStatus("Requête IA annulée.");
+      return;
+    }
+
+    const proposal = buildAiProposal("custom", target, result, instruction);
+    if (!proposal || !hasMeaningfulDiff(target, proposal)) {
+      const msg = "Ajustement sans changement utile — précise ta consigne.";
+      deps.setStatus(msg);
+      notify({ kind: "warning", title: "Ajustement", message: msg, key: "adjust-suggestion" });
+      return;
+    }
+
+    updateSuggestion(suggestionId, {
+      proposedText: proposal,
+      revisionCount: rev + 1,
+    });
+    deps.setStatus(`Proposition ajustée (${rev + 1}/${MAX_SUGGESTION_REVISIONS}).`);
+  } catch (e) {
+    if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
+    if (aiStreamWasCancelled()) {
+      deps.setStatus("Requête IA annulée.");
+      return;
+    }
+    reportCompanionFailure(deps, `Erreur IA : ${e}`, { notePath: pathAtStart, quiet: true });
   } finally {
     clearOllamaStream();
     endAiRequest(requestId);
