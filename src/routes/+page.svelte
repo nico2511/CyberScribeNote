@@ -46,7 +46,7 @@
     loadCompanionAnchoredWidth,
     saveCompanionAnchoredWidth,
   } from "$lib/stores/companion";
-  import { aiSessionHistoryState, recordAiHistory, replayAiHistoryText } from "$lib/stores/aiSessionHistory.svelte";
+  import { aiSessionHistoryState, recordAiHistory } from "$lib/stores/aiSessionHistory.svelte";
   import { type AiActionRequest, type TextSelection } from "$lib/voice/commands";
   import { type SkillId } from "$lib/ai/skills";
   import { routeSkillsFromIntent, type SkillRouteInput } from "$lib/ai/skillRouter";
