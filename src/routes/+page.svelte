@@ -76,8 +76,10 @@
   } from "$lib/stores/scribePaletteSession.svelte";
   import {
     applySuggestion as applyAiSuggestion,
+    applyPlanSuggestions,
     type ApplyDestination,
   } from "$lib/app/applySuggestion";
+  import { aiStreamWasCancelled } from "$lib/app/aiStreamRequest";
   import { processVoiceTranscript } from "$lib/app/voiceTranscriptHandler";
   import {
     scanNoteForSuggestions,
@@ -631,9 +633,38 @@
 
   async function handleSkillPlan(ids: SkillId[]) {
     setCompanionOpen(true);
-    await runSkillSequence(ids, handleSkill, (msg) => {
+    await runSkillSequence(
+    ids,
+    (id, ctx) => runSkill(aiDeps(), id, ctx),
+    (msg) => {
       setStatus(msg);
-    });
+    },
+    {
+      initialContent: noteSession.content,
+      shouldAbort: () => aiStreamWasCancelled(),
+    },
+  );
+  }
+
+  function applySuggestionDeps(): import("$lib/app/applySuggestion").ApplySuggestionDeps {
+    return {
+      onContentChange: handleContentChange,
+      setEditorCursor: (n) => {
+        editorCursor = n;
+      },
+      getCaretOffset: () => lastCaretOffset,
+      silenceAiHelpers,
+      setStatus: (msg) => {
+        setStatus(msg);
+      },
+      buddyEnabled: buddySession.enabled,
+      onBuddyApplied: (tip) => {
+        buddySession.tip = tip;
+      },
+      refreshBuddyTip: () => refreshBuddyTip(editorSelection?.text),
+      vaultEntries: vaultStore.entries,
+      onOpenNote: (path) => loadNote(path),
+    };
   }
 
   let vaultNoteTitles = $derived(flattenNotes(vaultStore.entries).map((e) => noteStem(e.path)));
@@ -726,28 +757,7 @@
 
   function applySuggestion(id: string, destination?: ApplyDestination) {
     const row = suggestionsForActiveNote(noteSession.selectedPath).find((s) => s.id === id);
-    applyAiSuggestion(
-      {
-        onContentChange: handleContentChange,
-        setEditorCursor: (n) => {
-          editorCursor = n;
-        },
-        getCaretOffset: () => lastCaretOffset,
-        silenceAiHelpers,
-        setStatus: (msg) => {
-          setStatus(msg);
-        },
-        buddyEnabled: buddySession.enabled,
-        onBuddyApplied: (tip) => {
-          buddySession.tip = tip;
-        },
-        refreshBuddyTip: () => refreshBuddyTip(editorSelection?.text),
-        vaultEntries: vaultStore.entries,
-        onOpenNote: (path) => loadNote(path),
-      },
-      id,
-      destination,
-    );
+    applyAiSuggestion(applySuggestionDeps(), id, destination);
     if (row) {
       recordAiHistory("applied", {
         targetLabel: row.label,
@@ -755,6 +765,13 @@
         preview: row.proposedText || row.originalText,
         fullText: row.proposedText,
       });
+    }
+  }
+
+  function applySuggestionPlan(planId: string) {
+    const result = applyPlanSuggestions(applySuggestionDeps(), planId);
+    if (!result.ok) {
+      setStatus(result.message);
     }
   }
 
@@ -1131,6 +1148,7 @@
           activeModel={activeModel}
           {effectiveNumCtx}
           onApply={applySuggestion}
+          onApplyPlan={applySuggestionPlan}
           onAdjust={handleSuggestionAdjust}
           onDismiss={dismissSuggestionWithHistory}
           onDismissAll={() => dismissAllSuggestionsForNote(noteSession.selectedPath)}

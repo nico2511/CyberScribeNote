@@ -58,7 +58,8 @@ import {
 } from "$lib/ai/proposalIteration";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 import { notify } from "$lib/stores/notifications";
-import type { AiAction, VaultEntry } from "$lib/types";
+import type { AiAction, AiSuggestion, VaultEntry } from "$lib/types";
+import type { SkillPlanStepContext } from "$lib/app/skillPlan";
 import type { AiActionRequest, TextSelection } from "$lib/voice/commands";
 import { formatRelatedAppendix, relatedProposalStaysOnContext } from "$lib/app/relatedAppendix";
 import { runFolderIndexSkill } from "$lib/app/folderIndexSkill";
@@ -357,19 +358,51 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
   }
 }
 
-export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<void> {
+export type RunSkillPlanStep = SkillPlanStepContext;
+
+function scopeWithPlanStep(scope: string, planStep?: RunSkillPlanStep): string {
+  if (!planStep) return scope;
+  if (scope.includes("étape ")) return scope;
+  return `${scope} · étape ${planStep.stepIndex}/${planStep.stepCount}`;
+}
+
+export async function runSkill(
+  deps: AiOrchestratorDeps,
+  id: SkillId,
+  planStep?: RunSkillPlanStep,
+): Promise<AiSuggestion | null> {
   if (id === "folderIndex") {
     await runFolderIndexSkill(deps);
-    return;
+    return null;
   }
-  if (!deps.selectedPath) return;
+  if (!deps.selectedPath) return null;
   const skill = getSkill(id);
   const pathAtStart = deps.selectedPath;
   const epoch = noteSession.aiEpoch;
-  const targetText = deps.editorSelection?.text ?? noteBody(deps.content);
+  const doc = planStep?.chainedContent ?? deps.content;
+
+  function pushSkill(
+    partial: Omit<AiSuggestion, "id">,
+    anchor?: string,
+  ): AiSuggestion {
+    const merged: Omit<AiSuggestion, "id"> = {
+      ...partial,
+      scope: scopeWithPlanStep(partial.scope, planStep),
+      ...(planStep
+        ? {
+            planId: planStep.planId,
+            planStepIndex: planStep.stepIndex,
+            planStepCount: planStep.stepCount,
+          }
+        : {}),
+    };
+    return pushSuggestion(merged, anchor ?? doc);
+  }
+
+  const targetText = deps.editorSelection?.text ?? noteBody(doc);
   if (!targetText.trim() && !skill.allowEmpty) {
     deps.setStatus("La note est vide — rien à concevoir.");
-    return;
+    return null;
   }
 
   aiQueue.companionOpen = true;
@@ -377,36 +410,36 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
   const currentTitle = noteStem(pathAtStart);
   const otherTitles = titles.filter((t) => t.trim() && t.toLowerCase() !== currentTitle.toLowerCase());
 
-  if (id === "title" && titleIsSolid(deps.content)) {
+  if (id === "title" && titleIsSolid(doc)) {
     deps.setStatus(skill.emptyMessage);
-    return;
+    return null;
   }
 
   if (id === "decisions" && hasMarkdownSection(targetText, "Décisions")) {
     deps.setStatus(skill.emptyMessage);
-    return;
+    return null;
   }
 
   if (id === "sources") {
     if (hasMarkdownSection(targetText, "Sources") || extractUrls(targetText).length === 0) {
       deps.setStatus(skill.emptyMessage);
-      return;
+      return null;
     }
   }
 
   if (id === "outline" && !buildOutlineSection(targetText)) {
     deps.setStatus(skill.emptyMessage);
-    return;
+    return null;
   }
 
   if (id === "wikilinks" && otherTitles.length === 0) {
     deps.setStatus(skill.emptyMessage);
-    return;
+    return null;
   }
 
   if (!skill.needsLlm || !skill.llmInstruction) {
     deps.setStatus(skill.emptyMessage);
-    return;
+    return null;
   }
 
   if (!deps.ollamaAvailable) {
@@ -414,7 +447,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
     if (!started) {
       deps.openSettings();
       deps.setStatus("Configurez ou démarrez Ollama dans les réglages.");
-      return;
+      return null;
     }
   }
 
@@ -435,7 +468,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
       const urls = extractUrls(targetText);
       if (!urls.length) {
         deps.setStatus(skill.emptyMessage);
-        return;
+        return null;
       }
       const meta = await invoke<{
         url: string;
@@ -444,7 +477,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         siteName?: string | null;
         excerpt?: string | null;
       }>("fetch_page_meta", { url: urls[0] });
-      if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
+      if (!stillCurrentAiRequest(epoch, pathAtStart)) return null;
       promptContent = formatEnrichContext(meta);
     } else if (skill.id === "sources") {
       const urls = extractUrls(targetText);
@@ -463,12 +496,12 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         targetText.slice(0, 800) || otherTitles.join(" "),
         pathAtStart,
       );
-      if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
+      if (!stillCurrentAiRequest(epoch, pathAtStart)) return null;
       ragMeta = rag;
       const ragPacked = formatRelatedAppendix(rag.context).trim();
       if (skill.id === "related" && !ragPacked) {
         failSkill(skill.emptyMessage);
-        return;
+        return null;
       }
       ragContext = ragPacked || null;
     }
@@ -495,41 +528,40 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
       },
       requestId,
     );
-    if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
+    if (!stillCurrentAiRequest(epoch, pathAtStart)) return null;
 
     if (aiStreamWasCancelled()) {
       deps.setStatus("Requête IA annulée.");
-      return;
+      return null;
     }
 
     let cleaned = sanitizeAiOutput(result, "custom", { backendSanitized: true });
     if (skill.id === "title") {
       const title = parseTitleProposal(cleaned);
-      const noteForTitle = noteBody(deps.content) || targetText;
+      const noteForTitle = noteBody(doc) || targetText;
       if (!title || !titleStaysOnTopic(noteForTitle, title)) {
         failSkill(skill.emptyMessage);
-        return;
+        return null;
       }
-      const proposed = withProposedTitle(deps.content, title);
-      if (!hasMeaningfulDiff(deps.content, proposed)) {
+      const proposed = withProposedTitle(doc, title);
+      if (!hasMeaningfulDiff(doc, proposed)) {
         failSkill(skill.emptyMessage);
-        return;
+        return null;
       }
-      pushSuggestion({
+      deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
+      return pushSkill({
         action: "custom",
         skillId: id,
         label: skill.label,
         scope: "titre",
         proposedText: proposed,
-        originalText: deps.content,
+        originalText: doc,
         source: "manual",
         notePath: pathAtStart,
         applyMode: "replace",
         reason: `Titre proposé : ${title}`,
         ...ragSourcesExtra(),
       });
-      deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
-      return;
     }
 
     if (skill.id === "clarify") {
@@ -540,9 +572,10 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         const proposed = cleaned.trim();
         if (!proposed || isEmptyLlmAppendix(proposed) || !isGroundedTransform(selText, proposed)) {
           failSkill(skill.emptyMessage);
-          return;
+          return null;
         }
-        pushSuggestion({
+        deps.setStatus(`${skill.label} prêt — la sélection sera remplacée.`);
+        return pushSkill({
           action: "custom",
           skillId: id,
           label: skill.label,
@@ -556,8 +589,6 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
           selection: { start: sel.start, end: sel.end, text: sel.text },
           ...ragSourcesExtra(),
         });
-        deps.setStatus(`${skill.label} prêt — la sélection sera remplacée.`);
-        return;
       }
     }
 
@@ -569,9 +600,10 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         const proposed = cleaned.trim();
         if (!proposed || isEmptyLlmAppendix(proposed) || !isGroundedTransform(selText, proposed)) {
           deps.setStatus(skill.emptyMessage);
-          return;
+          return null;
         }
-        pushSuggestion({
+        deps.setStatus(`${skill.label} prêt — la sélection sera remplacée.`);
+        return pushSkill({
           action: "custom",
           skillId: id,
           label: skill.label,
@@ -585,8 +617,6 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
           selection: { start: sel.start, end: sel.end, text: sel.text },
           ...ragSourcesExtra(),
         });
-        deps.setStatus(`${skill.label} prêt — la sélection sera remplacée.`);
-        return;
       }
     }
 
@@ -594,25 +624,24 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
       const body = cleaned.trim();
       if (!body || !/^#{1,3}\s+\S/m.test(body)) {
         failSkill(skill.emptyMessage);
-        return;
+        return null;
       }
       const appending = Boolean(targetText.trim());
       const proposed = appending && !/^##\s+/.test(body) ? `## Template\n\n${body}` : body;
-      pushSuggestion({
+      deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
+      return pushSkill({
         action: "custom",
         skillId: id,
         label: skill.label,
         scope: appending ? "à ajouter en fin de note" : "note",
         proposedText: proposed,
-        originalText: appending ? "" : targetText,
+        originalText: appending ? "" : doc,
         source: "manual",
         notePath: pathAtStart,
         applyMode: appending ? "append" : "replace",
         reason: skill.hint,
         ...ragSourcesExtra(),
       });
-      deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
-      return;
     }
 
     if (skill.id === "related") {
@@ -622,23 +651,22 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         !relatedProposalStaysOnContext(cleaned, ragContext)
       ) {
         failSkill(skill.emptyMessage);
-        return;
+        return null;
       }
-      pushSuggestion({
+      deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
+      return pushSkill({
         action: "custom",
         skillId: id,
         label: skill.label,
         scope: "à ajouter en fin de note",
         proposedText: cleaned.trim(),
-        originalText: "",
+        originalText: planStep ? doc : "",
         source: "manual",
         notePath: pathAtStart,
         applyMode: "append",
         reason: skill.hint,
         ...ragSourcesExtra(),
       });
-      deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
-      return;
     }
 
     if (skill.id === "sources") {
@@ -650,120 +678,118 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
             ? "L'IA a ajouté une URL absente de la note — section Sources rejetée."
             : skill.emptyMessage,
         );
-        return;
+        return null;
       }
       const proposed = /^##\s+/m.test(body) ? body : `## Sources\n\n${body}`;
-      pushSuggestion({
+      deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
+      return pushSkill({
         action: "custom",
         skillId: id,
         label: skill.label,
         scope: "à ajouter en fin de note",
         proposedText: proposed,
-        originalText: "",
+        originalText: planStep ? doc : "",
         source: "manual",
         notePath: pathAtStart,
         applyMode: "append",
         reason: skill.hint,
         ...ragSourcesExtra(),
       });
-      deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
-      return;
     }
 
     if (skill.applyMode === "tags") {
       const tags = parseTagsProposal(cleaned);
       if (!tags.length) {
         failSkill(skill.emptyMessage);
-        return;
+        return null;
       }
-      pushSuggestion({
+      deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
+      return pushSkill({
         action: "custom",
         skillId: id,
         label: skill.label,
         scope: "frontmatter",
         proposedText: `tags: ${tags.join(", ")}`,
-        originalText: "",
+        originalText: planStep ? doc : "",
         source: "manual",
         notePath: pathAtStart,
         applyMode: "tags",
         reason: `Tags proposés : ${tags.join(", ")}`,
         ...ragSourcesExtra(),
       });
-      deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
-      return;
     }
 
     if (skill.id === "enrich") {
-      const fullBody = noteBody(deps.content);
+      const fullBody = noteBody(doc);
       const linkOnly = isLinkOnlyNote(fullBody) && !deps.editorSelection;
       const mode = linkOnly ? "replace" : "append";
       const proposed =
         mode === "append" && !/^##\s+/.test(cleaned.trim())
           ? `## Lien enrichi\n\n${cleaned.trim()}`
           : cleaned.trim();
-      pushSuggestion({
+      deps.setStatus(
+        `${skill.label} prêt — ${mode === "append" ? "sera ajouté en fin" : "remplacera le lien seul"}.`,
+      );
+      return pushSkill({
         action: "custom",
         skillId: id,
         label: skill.label,
         scope: mode === "append" ? "à ajouter en fin de note" : "note (lien seul)",
         proposedText: proposed,
-        originalText: mode === "append" ? "" : fullBody,
+        originalText: mode === "append" ? (planStep ? doc : "") : fullBody,
         source: "manual",
         notePath: pathAtStart,
         applyMode: mode,
         reason: skill.hint,
         ...ragSourcesExtra(),
       });
-      deps.setStatus(
-        `${skill.label} prêt — ${mode === "append" ? "sera ajouté en fin" : "remplacera le lien seul"}.`,
-      );
-      return;
     }
 
     if (skill.applyMode === "replace") {
       cleaned = repairMarkdownProposal(cleaned);
       if (skill.id === "wikilinks" && !proposedWikilinksStayInVault(targetText, cleaned, otherTitles)) {
         failSkill("L'IA a inventé un wikilien — proposition rejetée.");
-        return;
+        return null;
       }
       if (!cleaned.trim() || !isGroundedTransform(targetText, cleaned)) {
         failSkill("L'IA a dérivé du contenu — proposition rejetée. Réessayez.");
-        return;
+        return null;
       }
     } else {
       if (isEmptyLlmAppendix(cleaned) || !isGroundedAppendix(targetText, cleaned)) {
         failSkill(skill.emptyMessage);
-        return;
+        return null;
       }
       if (skill.id === "brief") {
         cleaned = cleaned.trim();
       }
     }
 
-    pushSuggestion({
+    deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
+    return pushSkill({
       action: "custom",
       skillId: id,
       label: skill.label,
       scope: skill.applyMode === "append" ? "à ajouter en fin de note" : "note",
       proposedText: cleaned,
-      originalText: skill.applyMode === "append" ? "" : targetText,
+      originalText: skill.applyMode === "append" ? (planStep ? doc : "") : doc,
       source: "manual",
       notePath: pathAtStart,
       applyMode: skill.applyMode,
       reason: skill.hint,
       ...ragSourcesExtra(),
     });
-    deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
   } catch (e) {
-    if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
+    if (!stillCurrentAiRequest(epoch, pathAtStart)) return null;
     if (aiStreamWasCancelled()) {
       deps.setStatus("Requête IA annulée.");
-      return;
+      return null;
     }
     failSkill(`Erreur IA : ${e}`);
   } finally {
     endAiRequest(requestId);
   }
+  return null;
 }
 
 export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: string): Promise<void> {

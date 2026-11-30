@@ -64,6 +64,7 @@
     skillRouteContext?: Omit<SkillRouteInput, "text">;
     onSkillPlan?: (ids: SkillId[]) => void;
     onApply: (id: string, destination?: ApplyDestination) => void;
+    onApplyPlan?: (planId: string) => void;
     onAdjust?: (id: string, instruction: string) => void | Promise<void>;
     onDismiss: (id: string) => void;
     onDismissAll: () => void;
@@ -111,6 +112,7 @@
     skillRouteContext = undefined,
     onSkillPlan,
     onApply,
+    onApplyPlan,
     onAdjust,
     onDismiss,
     onDismissAll,
@@ -161,6 +163,30 @@
   const voiceCategories = ["dictée", "ia", "navigation"] as const;
 
   const pendingCount = $derived(suggestions.length + companionIssues.length);
+
+  type ProposalRow =
+    | { kind: "plan-header"; planId: string; steps: AiSuggestion[] }
+    | { kind: "suggestion"; suggestion: AiSuggestion };
+
+  const orderedProposals = $derived.by((): ProposalRow[] => {
+    const rows: ProposalRow[] = [];
+    const planHeaders = new Set<string>();
+    for (const s of suggestions) {
+      if (s.planId && !planHeaders.has(s.planId)) {
+        planHeaders.add(s.planId);
+        const steps = suggestions
+          .filter((x) => x.planId === s.planId)
+          .sort((a, b) => (a.planStepIndex ?? 0) - (b.planStepIndex ?? 0));
+        rows.push({ kind: "plan-header", planId: s.planId, steps });
+      }
+      rows.push({ kind: "suggestion", suggestion: s });
+    }
+    return rows;
+  });
+
+  function planApplicableSteps(steps: AiSuggestion[]): number {
+    return steps.filter((s) => s.proposedText.trim()).length;
+  }
 
   const latestRagRefs = $derived.by(() => {
     for (const s of suggestions) {
@@ -684,7 +710,31 @@
         </p>
       {/if}
 
-      {#each suggestions as s (s.id)}
+      {#each orderedProposals as row (row.kind === "plan-header" ? `plan-${row.planId}` : row.suggestion.id)}
+        {#if row.kind === "plan-header"}
+          {@const applicable = planApplicableSteps(row.steps)}
+          <div class="flex items-center justify-between gap-2 rounded-xl border border-accent-lavender/35 bg-accent-lavender/10 px-2.5 py-2">
+            <div class="min-w-0">
+              <p class="text-[11px] font-semibold text-accent-lavender-text">
+                Plan · {row.steps.length} étape{row.steps.length === 1 ? "" : "s"}
+              </p>
+              <p class="text-[11px] leading-snug text-text-muted">
+                {row.steps.map((st) => st.label).join(" → ")}
+              </p>
+            </div>
+            {#if applicable >= 2 && onApplyPlan}
+              <button
+                type="button"
+                class="shrink-0 rounded-lg bg-accent-mint/45 px-2 py-1 text-[11px] font-medium hover:bg-accent-mint/65 disabled:opacity-40"
+                disabled={aiLoading || proactiveLoading}
+                onclick={() => onApplyPlan(row.planId)}
+              >
+                Tout appliquer
+              </button>
+            {/if}
+          </div>
+        {:else}
+        {@const s = row.suggestion}
         <article class="rounded-xl border border-border bg-surface-muted/80 p-2.5">
           <div class="mb-1 flex items-center justify-between gap-2">
             <span class="text-[11px] font-semibold text-accent-lavender-text">{s.label}</span>
@@ -853,6 +903,7 @@
             </button>
           </div>
         </article>
+        {/if}
       {/each}
       </div>
       {/if}

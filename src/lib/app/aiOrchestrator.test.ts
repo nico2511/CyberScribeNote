@@ -118,6 +118,29 @@ describe("runSkill", () => {
     expect(aiQueue.aiLoading).toBe(false);
   });
 
+  it("attache planId et originalText chaîné pour une étape de plan", async () => {
+    vi.mocked(invoke).mockResolvedValue("- Point A\n- Point B\n");
+    const chained = "# Doc\n\nAprès brief";
+    const planId = "plan-uuid";
+    const suggestion = await runSkill(
+      baseDeps({
+        content: "# Doc\n\nCorps initial",
+      }),
+      "keypoints",
+      {
+        planId,
+        stepIndex: 2,
+        stepCount: 3,
+        chainedContent: chained,
+      },
+    );
+    expect(suggestion?.planId).toBe(planId);
+    expect(suggestion?.planStepIndex).toBe(2);
+    expect(suggestion?.planStepCount).toBe(3);
+    expect(suggestion?.originalText).toBe(chained);
+    expect(suggestion?.scope).toContain("étape 2/3");
+  });
+
   it("warns when note content exceeds soft limit before LLM call", async () => {
     const softLimit = contentSoftLimitFromNumCtx(null);
     const longBody = "x".repeat(softLimit + 500);

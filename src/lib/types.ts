@@ -129,6 +129,12 @@ export interface AiSuggestion {
   revisionCount?: number;
   /** Texte du paragraphe au moment de la proposition — pour rebaser la sélection. */
   paragraphAnchor?: string;
+  /** Identifiant commun des propositions d'un plan Enchaîner multi-skills. */
+  planId?: string;
+  /** Position dans le plan (1 = première étape). */
+  planStepIndex?: number;
+  /** Nombre total d'étapes du plan. */
+  planStepCount?: number;
 }
 
 export interface RagSourceRef {

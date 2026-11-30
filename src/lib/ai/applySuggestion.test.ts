@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applySuggestion,
+  applyPlanSuggestions,
+  planSuggestionsForNote,
   resolveSelectionRange,
   resolveSelectionRangeWithRebase,
+  simulateVirtualApply,
   type ApplySuggestionDeps,
 } from "$lib/app/applySuggestion";
 import * as notifications from "$lib/stores/notifications";
@@ -274,6 +277,153 @@ describe("resolveSelectionRange — markdown inline", () => {
     const content = "**mot** et encore **mot**";
     const range = resolveSelectionRange(content, { start: 2, end: 5, text: "mot" });
     expect(range).toBeNull();
+  });
+});
+
+describe("simulateVirtualApply — plan", () => {
+  it("enchaîne replace puis append", () => {
+    const base = "# Note\n\nAvant";
+    const step1: AiSuggestion = {
+      id: "p1",
+      action: "custom",
+      label: "Clarifier",
+      scope: "note",
+      proposedText: "# Note\n\nAprès clarifié",
+      originalText: base,
+      applyMode: "replace",
+    };
+    const mid = simulateVirtualApply(base, step1);
+    expect(mid).toContain("Après clarifié");
+    const step2: AiSuggestion = {
+      id: "p2",
+      action: "custom",
+      label: "Brief",
+      scope: "append",
+      proposedText: "## Brief\n\n- un point",
+      originalText: mid!,
+      applyMode: "append",
+    };
+    const end = simulateVirtualApply(mid!, step2);
+    expect(end).toContain("Après clarifié");
+    expect(end).toContain("Brief");
+  });
+});
+
+describe("applyPlanSuggestions", () => {
+  beforeEach(() => {
+    resetAiQueue();
+    noteSession.selectedPath = "note.md";
+    noteSession.content = "# Doc\n\nCorps";
+  });
+
+  it("applique les étapes dans l'ordre et propose un seul toast", () => {
+    const notifySpy = vi.spyOn(notifications, "notify");
+    const planId = "plan-test";
+    aiQueue.aiSuggestions = [
+      {
+        id: "a1",
+        action: "custom",
+        label: "Étape 1",
+        scope: "note",
+        proposedText: "# Doc\n\nCorps remplacé",
+        originalText: "# Doc\n\nCorps",
+        applyMode: "replace",
+        planId,
+        planStepIndex: 1,
+        planStepCount: 2,
+      },
+      {
+        id: "a2",
+        action: "custom",
+        label: "Brief",
+        scope: "append",
+        proposedText: "## Brief\n\n- ligne",
+        originalText: "# Doc\n\nCorps remplacé",
+        applyMode: "append",
+        planId,
+        planStepIndex: 2,
+        planStepCount: 2,
+      },
+    ];
+    const ok = applyPlanSuggestions(minimalDeps(), planId);
+    expect(ok).toEqual({ ok: true, appliedCount: 2 });
+    expect(noteSession.content).toContain("Corps remplacé");
+    expect(noteSession.content).toContain("Brief");
+    expect(aiQueue.aiSuggestions).toHaveLength(0);
+    expect(notifySpy).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Plan appliqué", key: "plan-applied-undo" }),
+    );
+    notifySpy.mockRestore();
+  });
+
+  it("restaure la note si une étape ultérieure échoue", () => {
+    const planId = "plan-conflict";
+    aiQueue.aiSuggestions = [
+      {
+        id: "b1",
+        action: "custom",
+        label: "1",
+        scope: "note",
+        proposedText: "# Doc\n\nOK",
+        originalText: "# Doc\n\nCorps",
+        applyMode: "replace",
+        planId,
+        planStepIndex: 1,
+        planStepCount: 2,
+      },
+      {
+        id: "b2",
+        action: "custom",
+        label: "2",
+        scope: "note",
+        proposedText: "Autre",
+        originalText: "inexistant",
+        applyMode: "replace",
+        planId,
+        planStepIndex: 2,
+        planStepCount: 2,
+      },
+    ];
+    const before = noteSession.content;
+    const result = applyPlanSuggestions(minimalDeps(), planId);
+    expect(result.ok).toBe(false);
+    expect(noteSession.content).toBe(before);
+  });
+
+  it("laisse l'étape 2 applicable après application de l'étape 1", () => {
+    const planId = "plan-step";
+    aiQueue.aiSuggestions = [
+      {
+        id: "c1",
+        action: "custom",
+        label: "1",
+        scope: "note",
+        applyMode: "replace",
+        proposedText: "# Doc\n\nÉtape 1 appliquée",
+        originalText: "# Doc\n\nCorps",
+        planId,
+        planStepIndex: 1,
+        planStepCount: 2,
+      },
+      {
+        id: "c2",
+        action: "custom",
+        label: "2",
+        scope: "append",
+        applyMode: "append",
+        proposedText: "## Suite\n\nfin",
+        originalText: "# Doc\n\nÉtape 1 appliquée",
+        planId,
+        planStepIndex: 2,
+        planStepCount: 2,
+      },
+    ];
+    const ok1 = applySuggestion(minimalDeps(), "c1");
+    expect(ok1).toBe(true);
+    const ok2 = applySuggestion(minimalDeps(), "c2");
+    expect(ok2).toBe(true);
+    expect(noteSession.content).toContain("Étape 1 appliquée");
+    expect(noteSession.content).toContain("Suite");
   });
 });
 

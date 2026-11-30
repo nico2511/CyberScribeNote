@@ -51,7 +51,7 @@ export function isAiQuiet(): boolean {
 export function pushSuggestion(
   partial: Omit<AiSuggestion, "id"> & { id?: string },
   contentForAnchor?: string,
-): void {
+): AiSuggestion {
   const path = partial.notePath ?? noteSession.selectedPath ?? undefined;
   const anchorSource =
     contentForAnchor ?? (partial.selection && !partial.paragraphAnchor ? noteSession.content : undefined);
@@ -70,6 +70,7 @@ export function pushSuggestion(
       return !s.notePath || s.notePath === path;
     }),
   ].slice(0, 12);
+  return suggestion;
 }
 
 export function dismissSuggestion(id: string): void {
