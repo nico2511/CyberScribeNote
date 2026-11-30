@@ -77,6 +77,8 @@
     /** Texte de dictée à insérer au caret TipTap courant (évite les offsets markdown décalés). */
     dictationInsert?: { text: string; id: number } | null;
     onDictationConsumed?: () => void;
+    focusMode?: boolean;
+    onExitFocus?: () => void;
   }
 
   let {
@@ -117,6 +119,8 @@
     onImageMarkdownConsumed,
     dictationInsert = null,
     onDictationConsumed,
+    focusMode = false,
+    onExitFocus,
   }: Props = $props();
 
   let editorHost = $state<HTMLDivElement | null>(null);
@@ -131,6 +135,7 @@
   let outlineItems = $state<OutlineItem[]>([]);
   let proactiveTimer: ReturnType<typeof setTimeout> | null = null;
   let autoTypoTimer: ReturnType<typeof setTimeout> | null = null;
+  let imageSelected = $state(false);
 
   function fullMarkdownFromEditor(): string {
     if (!editor) return content;
@@ -196,9 +201,11 @@
   function readSelectionFromEditor() {
     if (!editor) {
       selection = null;
+      imageSelected = false;
       onSelectionChange?.(null);
       return;
     }
+    imageSelected = editor.isActive("image");
     onCaretChange?.(cursorMdOffset());
     const { from, to, empty } = editor.state.selection;
     if (empty) {
@@ -426,7 +433,8 @@
   function openEditorContextMenu(e: MouseEvent) {
     e.preventDefault();
     readSelectionFromEditor();
-    editorMenuHasSelection = !!selection;
+    const hasTextRange = !!editor && !editor.state.selection.empty;
+    editorMenuHasSelection = !!selection || hasTextRange;
     selectionPinned = !!selection;
     editorMenuPos = { x: e.clientX, y: e.clientY };
     editorMenuOpen = true;
@@ -435,6 +443,27 @@
   function closeEditorContextMenu() {
     editorMenuOpen = false;
     selectionPinned = false;
+  }
+
+  function runClipboardCommand(command: "cut" | "copy" | "paste") {
+    if (!editor) return;
+    editor.view.dom.focus();
+    const ok = document.execCommand(command);
+    if (ok && command !== "copy") emitChange();
+  }
+
+  function cutFromContextMenu() {
+    if (!editor || editor.state.selection.empty) return;
+    runClipboardCommand("cut");
+  }
+
+  function copyFromContextMenu() {
+    if (!editor || editor.state.selection.empty) return;
+    runClipboardCommand("copy");
+  }
+
+  function pasteFromContextMenu() {
+    runClipboardCommand("paste");
   }
 
   function handleEditorMenuAction(request: AiActionRequest) {
@@ -598,7 +627,17 @@
     onChange(setFrontmatterTags(content, tags));
   }
 
-  const toolbarButtons: { label: string; title: string; action: () => void }[] = [
+  const toolbarPrimary: { label: string; title: string; action: () => void }[] = [
+    {
+      label: "↶",
+      title: "Annuler",
+      action: () => editor?.chain().focus().undo().run(),
+    },
+    {
+      label: "↷",
+      title: "Rétablir",
+      action: () => editor?.chain().focus().redo().run(),
+    },
     {
       label: "B",
       title: "Gras",
@@ -608,16 +647,6 @@
       label: "I",
       title: "Italique",
       action: () => editor?.chain().focus().toggleItalic().run(),
-    },
-    {
-      label: "U",
-      title: "Souligné",
-      action: () => editor?.chain().focus().toggleUnderline().run(),
-    },
-    {
-      label: "S",
-      title: "Barré",
-      action: () => editor?.chain().focus().toggleStrike().run(),
     },
     {
       label: "H1",
@@ -635,31 +664,6 @@
       action: () => editor?.chain().focus().toggleHeading({ level: 3 }).run(),
     },
     {
-      label: "H4",
-      title: "Titre 4",
-      action: () => editor?.chain().focus().toggleHeading({ level: 4 }).run(),
-    },
-    {
-      label: "⟸",
-      title: "Aligner à gauche",
-      action: () => editor?.chain().focus().setTextAlign("left").run(),
-    },
-    {
-      label: "≡",
-      title: "Centrer",
-      action: () => editor?.chain().focus().setTextAlign("center").run(),
-    },
-    {
-      label: "⟹",
-      title: "Aligner à droite",
-      action: () => editor?.chain().focus().setTextAlign("right").run(),
-    },
-    {
-      label: "⇔",
-      title: "Justifier",
-      action: () => editor?.chain().focus().setTextAlign("justify").run(),
-    },
-    {
       label: "•",
       title: "Liste à puces",
       action: () => editor?.chain().focus().toggleBulletList().run(),
@@ -673,31 +677,6 @@
       label: "☑",
       title: "Liste de tâches",
       action: () => editor?.chain().focus().toggleTaskList().run(),
-    },
-    {
-      label: "<>",
-      title: "Code",
-      action: () => editor?.chain().focus().toggleCode().run(),
-    },
-    {
-      label: "{ }",
-      title: "Bloc code",
-      action: () => editor?.chain().focus().toggleCodeBlock().run(),
-    },
-    {
-      label: "❝",
-      title: "Citation",
-      action: () => editor?.chain().focus().toggleBlockquote().run(),
-    },
-    {
-      label: "—",
-      title: "Ligne horizontale",
-      action: () => editor?.chain().focus().setHorizontalRule().run(),
-    },
-    {
-      label: "🖍",
-      title: "Surlignage",
-      action: () => editor?.chain().focus().toggleHighlight().run(),
     },
     {
       label: "🔗",
@@ -722,10 +701,39 @@
         })();
       },
     },
+  ];
+
+  const toolbarMore: { label: string; title: string; action: () => void }[] = [
     {
-      label: "⌫",
-      title: "Effacer le formatage",
-      action: () => editor?.chain().focus().unsetAllMarks().clearNodes().run(),
+      label: "S",
+      title: "Barré",
+      action: () => editor?.chain().focus().toggleStrike().run(),
+    },
+    {
+      label: "<>",
+      title: "Code",
+      action: () => editor?.chain().focus().toggleCode().run(),
+    },
+    {
+      label: "{ }",
+      title: "Bloc code",
+      action: () => editor?.chain().focus().toggleCodeBlock().run(),
+    },
+    {
+      label: "❝",
+      title: "Citation",
+      action: () => editor?.chain().focus().toggleBlockquote().run(),
+    },
+    {
+      label: "—",
+      title: "Ligne horizontale",
+      action: () => editor?.chain().focus().setHorizontalRule().run(),
+    },
+    {
+      label: "⊞",
+      title: "Tableau",
+      action: () =>
+        editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
     },
   ];
 
@@ -898,24 +906,38 @@
       {onOpenHistory}
       {onSave}
       {onImageResize}
+      {imageSelected}
       onPrepareAiMenu={prepareAiMenu}
       onAiMenuClosed={clearAiMenuPin}
       onAiRun={handleAiRun}
     />
   </header>
 
-  <MarkdownFormatToolbar buttons={toolbarButtons} />
+  <MarkdownFormatToolbar buttons={toolbarPrimary} moreButtons={toolbarMore} hidden={focusMode} />
 
-  <OutlinePanel items={outlineItems} onNavigate={navigateOutline} />
+  {#if !focusMode}
+    <OutlinePanel items={outlineItems} onNavigate={navigateOutline} />
+  {/if}
 
   <div
-    class="flex min-h-0 flex-1 overflow-y-auto"
+    class="relative flex min-h-0 flex-1 overflow-y-auto"
     role="region"
     aria-label="Zone d'édition TipTap"
     ondragover={(e) => e.preventDefault()}
     ondrop={handleDrop}
   >
-    <div bind:this={editorHost} class="tiptap-host flex-1 px-6 py-4"></div>
+    <div class="composer-reading-column flex w-full justify-center px-4 py-4 sm:px-8">
+      <div bind:this={editorHost} class="tiptap-host w-full"></div>
+    </div>
+    {#if focusMode}
+      <button
+        type="button"
+        class="absolute bottom-4 right-4 rounded-full border border-border bg-surface/95 px-3 py-1.5 text-[11px] shadow-md backdrop-blur transition hover:bg-surface-muted"
+        onclick={() => onExitFocus?.()}
+      >
+        Quitter focus
+      </button>
+    {/if}
   </div>
 
   <EditorContextMenu
@@ -923,8 +945,12 @@
     x={editorMenuPos.x}
     y={editorMenuPos.y}
     hasSelection={editorMenuHasSelection}
+    canPaste={typeof document !== "undefined" && !!document.queryCommandSupported?.("paste")}
     {ollamaAvailable}
     {aiLoading}
+    onCut={cutFromContextMenu}
+    onCopy={copyFromContextMenu}
+    onPaste={pasteFromContextMenu}
     onAction={handleEditorMenuAction}
     onFormat={handleContextFormat}
     onClose={closeEditorContextMenu}

@@ -118,8 +118,10 @@
   } from "$lib/app/aiOrchestrator";
   import { createAutoClearStatusSetter } from "$lib/app/statusMessageAutoClear";
   import type { AiCompanionRetryContext, ThemeMode } from "$lib/types";
+  import { recordRecentNote } from "$lib/stores/recentNotes";
 
   let theme = $state<ThemeMode>("light");
+  let focusMode = $state(false);
   let settingsOpen = $state(false);
   let splashOpen = $state(false);
   let setupOpen = $state(false);
@@ -419,6 +421,11 @@
         if (fullTypoScanTimer) clearTimeout(fullTypoScanTimer);
       },
       onLoaded: () => {
+        const loadedPath = noteSession.selectedPath;
+        if (loadedPath) {
+          const noteTitle = loadedPath.split("/").pop()?.replace(/\.md$/i, "") ?? loadedPath;
+          recordRecentNote(loadedPath, noteTitle);
+        }
         editorSelection = null;
         proactiveStatus = "";
         proactiveStatusRef.value = "";
@@ -683,6 +690,15 @@
     }
   }
 
+  function toggleFocusMode() {
+    if (!noteSession.selectedPath) return;
+    focusMode = !focusMode;
+  }
+
+  function exitFocusMode() {
+    focusMode = false;
+  }
+
   function onGlobalKeydown(e: KeyboardEvent) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
@@ -693,11 +709,22 @@
       e.preventDefault();
       if (searchSession.open) closeSearchPanel();
       else openSearchPanel();
+      return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key === ",") {
       e.preventDefault();
       if (settingsOpen) closeSettings();
       else openSettings();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === ".") {
+      e.preventDefault();
+      toggleFocusMode();
+      return;
+    }
+    if (e.key === "Escape" && focusMode && !searchSession.open && !settingsOpen) {
+      e.preventDefault();
+      exitFocusMode();
     }
   }
 
@@ -786,11 +813,14 @@
     onSearch={openSearchPanel}
     onSettings={openSettings}
     onThemeToggle={handleThemeToggle}
+    {focusMode}
+    onFocusToggle={toggleFocusMode}
   />
 
   <!-- Léger inset : les arrondis ne collent plus aux bords de la fenêtre -->
   <div class="flex min-h-0 flex-1 gap-2.5 px-2.5 pb-2.5">
-    <Sidebar
+    {#if !focusMode}
+      <Sidebar
       entries={vaultStore.entries}
       vaultPath={vaultStore.vaultPath}
       selectedPath={noteSession.selectedPath}
@@ -804,6 +834,7 @@
       onImportText={handleImportText}
       onImportDocuments={handleImportDocuments}
     />
+    {/if}
 
     {#if noteSession.selectedPath}
       <MarkdownEditor
@@ -855,6 +886,8 @@
         onImageMarkdownConsumed={() => (pendingImageMarkdown = null)}
         dictationInsert={voiceSession.pendingDictation}
         onDictationConsumed={() => (voiceSession.pendingDictation = null)}
+        {focusMode}
+        onExitFocus={exitFocusMode}
       />
     {:else}
       <AppNoteEmptyState
@@ -967,4 +1000,5 @@
       key: "history-restore",
     });
   }}
+  {focusMode}
 />

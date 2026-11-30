@@ -18,6 +18,7 @@
     onOpenHistory?: () => void;
     onSave: () => void;
     onImageResize: (width: string) => void;
+    imageSelected?: boolean;
     onPrepareAiMenu: () => void;
     onAiMenuClosed: () => void;
     onAiRun: (action: AiAction, translateTo?: TranslateLang) => void;
@@ -38,6 +39,7 @@
     onOpenHistory,
     onSave,
     onImageResize,
+    imageSelected = false,
     onPrepareAiMenu,
     onAiMenuClosed,
     onAiRun,
@@ -105,37 +107,39 @@
     Image
   </button>
 
-  <div class="relative" data-image-menu>
-    <button
-      type="button"
-      class="rounded-2xl border border-border bg-surface px-3 py-1.5 text-xs transition hover:bg-surface-muted"
-      onclick={(e) => {
-        e.stopPropagation();
-        aiMenuOpen = false;
-        imageMenuOpen = !imageMenuOpen;
-      }}
-      title="Redimensionner l'image sélectionnée"
-      aria-label="Taille de l'image sélectionnée"
-    >
-      Taille
-    </button>
-    {#if imageMenuOpen}
-      <div
-        class="absolute right-0 top-full z-50 mt-1 min-w-[8rem] overflow-hidden rounded-xl border border-border bg-surface py-1 shadow-lg"
-        style:box-shadow="var(--shadow)"
+  {#if imageSelected}
+    <div class="relative" data-image-menu>
+      <button
+        type="button"
+        class="rounded-2xl border border-border bg-surface px-3 py-1.5 text-xs transition hover:bg-surface-muted"
+        onclick={(e) => {
+          e.stopPropagation();
+          aiMenuOpen = false;
+          imageMenuOpen = !imageMenuOpen;
+        }}
+        title="Redimensionner l'image sélectionnée"
+        aria-label="Taille de l'image sélectionnée"
       >
-        {#each [["280", "S"], ["420", "M"], ["640", "L"], ["100%", "100%"]] as [w, label]}
-          <button
-            type="button"
-            class="block w-full px-3 py-1.5 text-left text-xs hover:bg-surface-muted"
-            onclick={() => setImageWidth(w)}
-          >
-            {label}
-          </button>
-        {/each}
-      </div>
-    {/if}
-  </div>
+        Taille
+      </button>
+      {#if imageMenuOpen}
+        <div
+          class="absolute right-0 top-full z-50 mt-1 min-w-[8rem] overflow-hidden rounded-xl border border-border bg-surface py-1 shadow-lg"
+          style:box-shadow="var(--shadow)"
+        >
+          {#each [["280", "S"], ["420", "M"], ["640", "L"], ["100%", "100%"]] as [w, label]}
+            <button
+              type="button"
+              class="block w-full px-3 py-1.5 text-left text-xs hover:bg-surface-muted"
+              onclick={() => setImageWidth(w)}
+            >
+              {label}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
 
   <!-- Pas d'overflow-hidden ici : sinon le menu IA est clipé et « ne fait rien ». -->
   <div

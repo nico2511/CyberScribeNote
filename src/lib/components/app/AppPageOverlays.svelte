@@ -83,6 +83,7 @@
     noteContent: string;
     onHistoryClose: () => void;
     onHistoryRestored: (content: string) => void;
+    focusMode?: boolean;
   }
 
   let {
@@ -149,6 +150,7 @@
     noteContent,
     onHistoryClose,
     onHistoryRestored,
+    focusMode = false,
   }: Props = $props();
 </script>
 
@@ -186,7 +188,7 @@
 />
 
 <AiCompanionPanel
-  open={companionOpen && noteSelected}
+  open={companionOpen && noteSelected && !focusMode}
   {voiceStatus}
   onToggleRecord={onVoiceToggle}
   {noteContext}
@@ -217,7 +219,7 @@
 
 {#if notePath}
   <ScribeBuddy
-    visible={buddyVisible}
+    visible={buddyVisible && !focusMode}
     mood={buddyMood}
     tip={buddyTip}
     panelOpen={buddyPanelOpen}

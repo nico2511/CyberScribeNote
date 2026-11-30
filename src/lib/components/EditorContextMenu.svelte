@@ -23,8 +23,12 @@
     x: number;
     y: number;
     hasSelection: boolean;
+    canPaste: boolean;
     ollamaAvailable: boolean;
     aiLoading: boolean;
+    onCut: () => void;
+    onCopy: () => void;
+    onPaste: () => void;
     onAction: (request: AiActionRequest) => void;
     onFormat: (action: FormatAction) => void;
     onClose: () => void;
@@ -35,8 +39,12 @@
     x,
     y,
     hasSelection,
+    canPaste,
     ollamaAvailable,
     aiLoading,
+    onCut,
+    onCopy,
+    onPaste,
     onAction,
     onFormat,
     onClose,
@@ -89,6 +97,11 @@
     onFormat(id);
     onClose();
   }
+
+  function clipboardThen(fn: () => void) {
+    fn();
+    onClose();
+  }
 </script>
 
 {#if open}
@@ -101,23 +114,37 @@
     tabindex="-1"
     aria-label="Actions sur le texte"
   >
-    <div class="border-b border-border px-3 py-2">
-      <p class="text-[10px] font-semibold uppercase tracking-wide text-text-muted">Formatage</p>
-    </div>
-    <div class="grid grid-cols-2 gap-0.5 px-1.5 py-1.5">
-      {#each formatItems as item (item.id)}
-        <button
-          type="button"
-          class="rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-text transition hover:bg-accent-blue/25"
-          role="menuitem"
-          onclick={() => format(item.id)}
-        >
-          {item.label}
-        </button>
-      {/each}
+    <div class="flex gap-0.5 border-b border-border px-1.5 py-1.5">
+      <button
+        type="button"
+        class="flex-1 rounded-xl px-2 py-1.5 text-xs font-medium transition hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
+        role="menuitem"
+        disabled={!hasSelection}
+        onclick={() => clipboardThen(onCut)}
+      >
+        Couper
+      </button>
+      <button
+        type="button"
+        class="flex-1 rounded-xl px-2 py-1.5 text-xs font-medium transition hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
+        role="menuitem"
+        disabled={!hasSelection}
+        onclick={() => clipboardThen(onCopy)}
+      >
+        Copier
+      </button>
+      <button
+        type="button"
+        class="flex-1 rounded-xl px-2 py-1.5 text-xs font-medium transition hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
+        role="menuitem"
+        disabled={!canPaste}
+        onclick={() => clipboardThen(onPaste)}
+      >
+        Coller
+      </button>
     </div>
 
-    <div class="border-b border-t border-border px-3 py-2">
+    <div class="border-b border-border px-3 py-2">
       <p class="text-xs font-semibold">✦ Compagnon IA</p>
       <p class="text-[10px] text-text-muted">
         {hasSelection ? "Cible : sélection" : "Cible : note entière"} · suggestion latérale
@@ -166,6 +193,22 @@
         </div>
       {/if}
     {/if}
+
+    <div class="border-b border-t border-border px-3 py-2">
+      <p class="text-[10px] font-semibold uppercase tracking-wide text-text-muted">Formatage</p>
+    </div>
+    <div class="grid grid-cols-2 gap-0.5 px-1.5 py-1.5">
+      {#each formatItems as item (item.id)}
+        <button
+          type="button"
+          class="rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-text transition hover:bg-accent-blue/25"
+          role="menuitem"
+          onclick={() => format(item.id)}
+        >
+          {item.label}
+        </button>
+      {/each}
+    </div>
   </div>
 {/if}
 

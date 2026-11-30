@@ -15,6 +15,8 @@
     onSearch: () => void;
     onSettings: () => void;
     onThemeToggle: () => void;
+    focusMode?: boolean;
+    onFocusToggle?: () => void;
   }
 
   let {
@@ -30,6 +32,8 @@
     onSearch,
     onSettings,
     onThemeToggle,
+    focusMode = false,
+    onFocusToggle,
   }: Props = $props();
 </script>
 
@@ -65,6 +69,20 @@
     {/if}
   </div>
   <div class="flex items-center gap-2">
+    {#if onFocusToggle}
+      <button
+        type="button"
+        class="rounded-2xl border border-border px-3 py-1.5 text-xs transition hover:bg-surface-muted {focusMode
+          ? 'bg-accent-lavender/25 ring-1 ring-accent-lavender/50'
+          : ''}"
+        onclick={onFocusToggle}
+        title="Mode focus — masque panneaux latéraux (Ctrl+.)"
+        aria-pressed={focusMode}
+      >
+        {focusMode ? "◉ Focus" : "◎ Focus"}
+        <kbd class="ml-1 rounded border border-border px-1 text-[10px]">Ctrl+.</kbd>
+      </button>
+    {/if}
     <button
       type="button"
       class="rounded-2xl border border-border px-3 py-1.5 text-xs transition hover:bg-surface-muted"

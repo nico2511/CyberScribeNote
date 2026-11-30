@@ -166,6 +166,14 @@ body {
   min-height: 100%;
 }
 
+.composer-reading-column {
+  width: 100%;
+}
+
+.composer-reading-column .tiptap-host {
+  max-width: min(760px, 72ch);
+}
+
 .tiptap-editor {
   min-height: 100%;
   outline: none;
