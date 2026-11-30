@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applySuggestion,
   resolveSelectionRange,
+  resolveSelectionRangeWithRebase,
   type ApplySuggestionDeps,
 } from "$lib/app/applySuggestion";
 import * as notifications from "$lib/stores/notifications";
@@ -75,6 +76,21 @@ describe("applySuggestion — sélection", () => {
     const ok = applySuggestion(minimalDeps(), "s2");
     expect(ok).toBe(true);
     expect(noteSession.content).toBe("Intro\nBonsoir le monde");
+  });
+
+  it("rebase par paragraphe quand un autre bloc a été ajouté avant", () => {
+    const anchor = "Alpha beta gamma";
+    noteSession.content = `Entête.\n\n${anchor}`;
+    pushMockSuggestion({
+      id: "s4",
+      proposedText: "BETA",
+      originalText: "beta",
+      selection: { start: 6, end: 10, text: "beta" },
+      paragraphAnchor: anchor,
+    });
+    const ok = applySuggestion(minimalDeps(), "s4");
+    expect(ok).toBe(true);
+    expect(noteSession.content).toContain("BETA");
   });
 
   it("refuse sans modifier la note si le passage a été édité", () => {

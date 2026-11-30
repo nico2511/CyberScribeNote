@@ -29,6 +29,12 @@
   } from "$lib/stores/companion";
   import { aiQueue } from "$lib/stores/aiQueue.svelte";
   import { cancelOllamaStream } from "$lib/app/ollamaStream";
+  import type { ApplyDestination } from "$lib/ai/proposalDestinations";
+  import {
+    canReviseSuggestion,
+    revisionBadgeLabel,
+    MAX_SUGGESTION_REVISIONS,
+  } from "$lib/ai/proposalIteration";
 
   interface Props {
     open: boolean;
@@ -48,7 +54,8 @@
     /** Contexte optionnel pour proposer un plan multi-skills à côté du prompt. */
     skillRouteContext?: Omit<SkillRouteInput, "text">;
     onSkillPlan?: (ids: SkillId[]) => void;
-    onApply: (id: string) => void;
+    onApply: (id: string, destination?: ApplyDestination) => void;
+    onAdjust?: (id: string, instruction: string) => void | Promise<void>;
     onDismiss: (id: string) => void;
     onDismissAll: () => void;
     companionIssues?: AiCompanionIssue[];
@@ -81,6 +88,7 @@
     skillRouteContext = undefined,
     onSkillPlan,
     onApply,
+    onAdjust,
     onDismiss,
     onDismissAll,
     companionIssues = [],
@@ -108,6 +116,9 @@
   let lastDictationPromptId = $state<number | null>(null);
   /** true après la 1re hydratation de l'ouverture courante du panneau. */
   let wasOpen = $state(false);
+  let adjustSuggestionId = $state<string | null>(null);
+  let adjustDraft = $state("");
+  let applyMenuSuggestionId = $state<string | null>(null);
 
   const voiceCategories = ["dictée", "ia", "navigation"] as const;
 
@@ -273,6 +284,67 @@
   function openRagRef(ref: RagSourceRef) {
     onOpenRagSource?.(ref.title || ref.path);
   }
+
+  function toggleApplyMenu(id: string) {
+    applyMenuSuggestionId = applyMenuSuggestionId === id ? null : id;
+  }
+
+  function closeApplyMenu() {
+    applyMenuSuggestionId = null;
+  }
+
+  function applyWithDestination(id: string, destination: ApplyDestination) {
+    closeApplyMenu();
+    onApply(id, destination);
+  }
+
+  function openAdjust(id: string) {
+    adjustSuggestionId = id;
+    adjustDraft = "";
+    closeApplyMenu();
+  }
+
+  function closeAdjust() {
+    adjustSuggestionId = null;
+    adjustDraft = "";
+  }
+
+  function submitAdjust(id: string) {
+    const text = adjustDraft.trim();
+    if (!text || aiLoading || proactiveLoading) return;
+    void onAdjust?.(id, text);
+    closeAdjust();
+  }
+
+  function onAdjustKeydown(e: KeyboardEvent, id: string) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeAdjust();
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      submitAdjust(id);
+    }
+  }
+
+  $effect(() => {
+    if (typeof window === "undefined" || !applyMenuSuggestionId) return;
+    const onDoc = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest("[data-apply-menu]")) return;
+      closeApplyMenu();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeApplyMenu();
+    };
+    window.addEventListener("mousedown", onDoc);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDoc);
+      window.removeEventListener("keydown", onKey);
+    };
+  });
 </script>
 
 {#if open}
@@ -483,9 +555,16 @@
         <article class="rounded-xl border border-border bg-surface-muted/80 p-2.5">
           <div class="mb-1 flex items-center justify-between gap-2">
             <span class="text-[11px] font-semibold text-accent-lavender-text">{s.label}</span>
-            <span class="text-[11px] text-text-muted">
-              {s.source === "proactive" ? "auto · " : ""}{s.scope}
-            </span>
+            <div class="flex shrink-0 items-center gap-1.5 text-[11px] text-text-muted">
+              {#if revisionBadgeLabel(s)}
+                <span class="rounded-md bg-surface px-1 py-0.5 text-[11px] text-text-muted">
+                  {revisionBadgeLabel(s)}
+                </span>
+              {/if}
+              <span>
+                {s.source === "proactive" ? "auto · " : ""}{s.scope}
+              </span>
+            </div>
           </div>
           {#if s.reason}
             <p class="mb-1.5 text-[11px] leading-snug text-text-muted italic">{s.reason}</p>
@@ -525,19 +604,113 @@
           {:else}
             <p class="mb-2 text-[11px] text-danger">Proposition vide — relance ou ignore.</p>
           {/if}
-          <div class="flex gap-1">
-            <button
-              type="button"
-              class="flex-1 rounded-lg bg-accent-mint/40 px-2 py-1 text-[11px] font-medium hover:bg-accent-mint/60 disabled:opacity-40"
-              disabled={!s.proposedText.trim()}
-              onclick={() => onApply(s.id)}
-            >
-              {s.applyMode === "append" || s.action === "summarize"
-                ? "Ajouter en fin"
-                : s.applyMode === "tags"
-                  ? "Appliquer les tags"
-                  : "Appliquer"}
-            </button>
+          {#if adjustSuggestionId === s.id}
+            <div class="mb-2 space-y-1">
+              <input
+                type="text"
+                class="w-full rounded-lg border border-border bg-surface px-2 py-1.5 text-[11px] outline-none focus:ring-1 focus:ring-accent-lavender"
+                placeholder="Ex. plus court, garde le premier paragraphe…"
+                bind:value={adjustDraft}
+                onkeydown={(e) => onAdjustKeydown(e, s.id)}
+                aria-label="Consigne d'ajustement"
+              />
+              <div class="flex gap-1">
+                <button
+                  type="button"
+                  class="flex-1 rounded-lg bg-accent-blue/25 px-2 py-1 text-[11px] font-medium hover:bg-accent-blue/40 disabled:opacity-40"
+                  disabled={!adjustDraft.trim() || aiLoading || proactiveLoading || !onAdjust}
+                  onclick={() => submitAdjust(s.id)}
+                >
+                  Envoyer
+                </button>
+                <button
+                  type="button"
+                  class="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-surface"
+                  onclick={closeAdjust}
+                >
+                  Annuler
+                </button>
+              </div>
+            </div>
+          {/if}
+          <div class="flex flex-wrap gap-1">
+            <div class="relative flex min-w-0 flex-1" data-apply-menu>
+              <button
+                type="button"
+                class="min-w-0 flex-1 rounded-l-lg bg-accent-mint/40 px-2 py-1 text-[11px] font-medium hover:bg-accent-mint/60 disabled:opacity-40"
+                disabled={!s.proposedText.trim()}
+                onclick={() => onApply(s.id)}
+              >
+                {s.applyMode === "append" || s.action === "summarize"
+                  ? "Ajouter en fin"
+                  : s.applyMode === "tags"
+                    ? "Appliquer les tags"
+                    : "Appliquer"}
+              </button>
+              <button
+                type="button"
+                class="rounded-r-lg border-l border-accent-mint/30 bg-accent-mint/40 px-1.5 py-1 text-[11px] hover:bg-accent-mint/60 disabled:opacity-40"
+                disabled={!s.proposedText.trim()}
+                aria-expanded={applyMenuSuggestionId === s.id}
+                aria-label="Autres destinations"
+                onclick={() => toggleApplyMenu(s.id)}
+              >
+                ▾
+              </button>
+              {#if applyMenuSuggestionId === s.id}
+                <div
+                  class="absolute bottom-full right-0 z-10 mb-1 min-w-[11rem] rounded-xl border border-border bg-surface py-1 shadow-lg"
+                  role="menu"
+                >
+                  {#if s.applyMode !== "tags"}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="block w-full px-2.5 py-1.5 text-left text-[11px] hover:bg-surface-muted"
+                      onclick={() => applyWithDestination(s.id, "replace")}
+                    >
+                      Remplacer
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="block w-full px-2.5 py-1.5 text-left text-[11px] hover:bg-surface-muted"
+                      onclick={() => applyWithDestination(s.id, "caret")}
+                    >
+                      Insérer au curseur
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="block w-full px-2.5 py-1.5 text-left text-[11px] hover:bg-surface-muted"
+                      onclick={() => applyWithDestination(s.id, "append")}
+                    >
+                      Ajouter en fin de note
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="block w-full px-2.5 py-1.5 text-left text-[11px] hover:bg-surface-muted"
+                    onclick={() => applyWithDestination(s.id, "linked-note")}
+                  >
+                    Nouvelle note liée
+                  </button>
+                </div>
+              {/if}
+            </div>
+            {#if canReviseSuggestion(s) && onAdjust && s.proposedText.trim()}
+              <button
+                type="button"
+                class="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-surface disabled:opacity-40"
+                disabled={aiLoading || proactiveLoading || !ollamaAvailable}
+                title="Jusqu'à {MAX_SUGGESTION_REVISIONS} ajustements"
+                onclick={() =>
+                  adjustSuggestionId === s.id ? closeAdjust() : openAdjust(s.id)}
+              >
+                Ajuster…
+              </button>
+            {/if}
             <button
               type="button"
               class="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-surface"

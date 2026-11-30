@@ -64,7 +64,10 @@
     openScribePalette,
     closeScribePalette,
   } from "$lib/stores/scribePaletteSession.svelte";
-  import { applySuggestion as applyAiSuggestion } from "$lib/app/applySuggestion";
+  import {
+    applySuggestion as applyAiSuggestion,
+    type ApplyDestination,
+  } from "$lib/app/applySuggestion";
   import { processVoiceTranscript } from "$lib/app/voiceTranscriptHandler";
   import {
     scanNoteForSuggestions,
@@ -119,6 +122,7 @@
     runAiAction,
     runSkill,
     runCustomPrompt,
+    runSuggestionAdjustment,
     aiOrchestratorDepsFromPage,
   } from "$lib/app/aiOrchestrator";
   import { createAutoClearStatusSetter } from "$lib/app/statusMessageAutoClear";
@@ -627,13 +631,14 @@
     }, delayMs);
   }
 
-  function applySuggestion(id: string) {
+  function applySuggestion(id: string, destination?: ApplyDestination) {
     applyAiSuggestion(
       {
         onContentChange: handleContentChange,
         setEditorCursor: (n) => {
           editorCursor = n;
         },
+        getCaretOffset: () => lastCaretOffset,
         silenceAiHelpers,
         setStatus: (msg) => {
           setStatus(msg);
@@ -643,9 +648,16 @@
           buddySession.tip = tip;
         },
         refreshBuddyTip: () => refreshBuddyTip(editorSelection?.text),
+        vaultEntries: vaultStore.entries,
+        onOpenNote: (path) => loadNote(path),
       },
       id,
+      destination,
     );
+  }
+
+  async function handleSuggestionAdjust(id: string, instruction: string) {
+    await runSuggestionAdjustment(aiDeps(), id, instruction);
   }
 
   async function handleEditingIdle(span: ParagraphSpan) {
@@ -1002,6 +1014,7 @@
   onSkill={handleSkill}
   onSkillPlan={(ids) => void handleSkillPlan(ids)}
   onApplySuggestion={applySuggestion}
+  onSuggestionAdjust={handleSuggestionAdjust}
   onDismissSuggestion={dismissSuggestion}
   onDismissAllSuggestions={() => dismissAllSuggestionsForNote(noteSession.selectedPath)}
   companionIssues={aiQueue.companionIssues.filter(

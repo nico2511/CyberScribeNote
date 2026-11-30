@@ -8,6 +8,7 @@
   import WelcomeSplash from "$lib/components/WelcomeSplash.svelte";
   import SetupWizard from "$lib/components/SetupWizard.svelte";
   import NoteHistoryPanel from "$lib/components/NoteHistoryPanel.svelte";
+  import type { ApplyDestination } from "$lib/ai/proposalDestinations";
   import type { AiCompanionIssue, AiCompanionRetryContext, AiSuggestion, OllamaStatus, VoiceStatus } from "$lib/types";
   import type { BuddyAction, BuddyMood } from "$lib/ai/scribeBuddy";
   import type { SkillId } from "$lib/ai/skills";
@@ -59,7 +60,8 @@
     onCustomPrompt: (instruction: string) => void;
     onSkill: (id: SkillId) => void;
     onSkillPlan: (ids: SkillId[]) => void;
-    onApplySuggestion: (id: string) => void;
+    onApplySuggestion: (id: string, destination?: ApplyDestination) => void;
+    onSuggestionAdjust?: (id: string, instruction: string) => void | Promise<void>;
     onDismissSuggestion: (id: string) => void;
     onDismissAllSuggestions: () => void;
     companionIssues: AiCompanionIssue[];
@@ -137,6 +139,7 @@
     onSkill,
     onSkillPlan,
     onApplySuggestion,
+    onSuggestionAdjust,
     onDismissSuggestion,
     onDismissAllSuggestions,
     companionIssues,
@@ -226,6 +229,7 @@
   {onSkillPlan}
   {ollamaAvailable}
   onApply={onApplySuggestion}
+  onAdjust={onSuggestionAdjust}
   onDismiss={onDismissSuggestion}
   onDismissAll={onDismissAllSuggestions}
   {companionIssues}
