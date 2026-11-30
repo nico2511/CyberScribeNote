@@ -1,5 +1,4 @@
-/** Limite douce avant envoi à Ollama (~ palier ctx 32k, marge pour consignes). */
-export const AI_CONTENT_SOFT_LIMIT = 90_000;
+import { contentSoftLimitFromNumCtx } from "./aiStatus";
 
 export type PackedContent = {
   text: string;
@@ -7,13 +6,17 @@ export type PackedContent = {
   originalLength: number;
 };
 
-export function packContentForAi(content: string): PackedContent {
+export function packContentForAi(
+  content: string,
+  effectiveNumCtx?: number | null,
+): PackedContent {
+  const limit = contentSoftLimitFromNumCtx(effectiveNumCtx);
   const originalLength = content.length;
-  if (originalLength <= AI_CONTENT_SOFT_LIMIT) {
+  if (originalLength <= limit) {
     return { text: content, truncated: false, originalLength };
   }
   return {
-    text: content.slice(0, AI_CONTENT_SOFT_LIMIT),
+    text: content.slice(0, limit),
     truncated: true,
     originalLength,
   };

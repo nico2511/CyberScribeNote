@@ -468,6 +468,7 @@ pub struct OllamaStatus {
     pub selected_model: String,
     pub network_mode: String,
     pub is_localhost: bool,
+    pub effective_num_ctx: Option<u32>,
     pub ollama_host_env: Option<String>,
     pub ollama_models_env: Option<String>,
     pub network_guidance: Option<String>,
@@ -650,6 +651,13 @@ pub async fn ollama_status() -> Result<OllamaStatus, String> {
                 })
                 .unwrap_or_default();
 
+            let model = config.selected_model.trim();
+            let effective_num_ctx = if model.is_empty() {
+                None
+            } else {
+                Some(model_context_cap(&client, &host, model).await)
+            };
+
             Ok(OllamaStatus {
                 available: true,
                 models,
@@ -657,6 +665,7 @@ pub async fn ollama_status() -> Result<OllamaStatus, String> {
                 selected_model: config.selected_model,
                 network_mode,
                 is_localhost,
+                effective_num_ctx,
                 ollama_host_env,
                 ollama_models_env: std::env::var("OLLAMA_MODELS").ok(),
                 network_guidance,
@@ -669,6 +678,7 @@ pub async fn ollama_status() -> Result<OllamaStatus, String> {
             selected_model: config.selected_model,
             network_mode,
             is_localhost,
+            effective_num_ctx: None,
             ollama_host_env,
             ollama_models_env: std::env::var("OLLAMA_MODELS").ok(),
             network_guidance,

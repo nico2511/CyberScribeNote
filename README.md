@@ -11,6 +11,17 @@ Basé sur le plan [CyberScribe Notes](Docs/CyberScribe_Notes_Plan.md) et inspir�
 
 ## Fonctionnalités (v0.6.x)
 
+### Parcours éditeur (vagues UX 1–2)
+
+- **Palette Scribe** `Ctrl+K` : une seule palette — 19 skills regroupés en 4 intentions + routeur Cerveau + prompt libre
+- **Mode focus** `Ctrl+.` : masque les panneaux latéraux pour écrire sans distraction
+- **Recherche rapide** `Ctrl+T` : navigation clavier `↑` / `↓` / `Entrée`, notes récentes, bascule **Texte** / **Sémantique RAG**
+- **Wikiliens** : `Ctrl+clic` sur `[[note]]` pour ouvrir ou créer ; autocomplétion `[[` dans l’éditeur
+- **Barre flottante sur sélection** : Reformuler, Corriger, Raccourcir, ✦ Demander…, gras / italique / lien
+- **Panneau Compagnon** latéral ancré : repliable, redimensionnable ; onglets **Propositions** (sources RAG sous chaque suggestion), **Contexte** (notes proches, rétroliens), **Historique IA** ; trois favoris + « Tous les skills » ; réglages compagnon dans `Ctrl+,`
+- **Itération et destinations** : **Ajuster…** (jusqu’à 2 tours ancrés), menu **Appliquer ▾** (Remplacer / Au curseur / En fin / Nouvelle note liée avec wikilien retour), rebasage par paragraphe, streaming annulable, **pastille IA unifiée** (modèle · `num_ctx` effectif · état)
+- **Ponts** : choix du dossier à l’import MarkItDown + actions post-import ; commandes vocales « Scribe, … » qui respectent la sélection active
+
 - Vault Markdown configurable (défaut `Documents/CyberScribeNote/vault` — changeable dans Réglages)
 - **TXT → MD** : conversion des `.txt` / `.text` puis **suppression de la source** (notification) ; le jumeau suit les déplacements
 - Supprimer une note `.md` **supprime aussi** le `.txt` / `.text` jumeau
@@ -20,8 +31,9 @@ Basé sur le plan [CyberScribe Notes](Docs/CyberScribe_Notes_Plan.md) et inspir�
 - **Éditeur TipTap WYSIWYG** + menu contextuel, outline / TOC, wikilinks `[[Note]]`
 - Frontmatter YAML : tags, date `updated` à la sauvegarde
 - Thèmes **Light Pastel** / **Dark Pastel** + icône app Scribe
-- Recherche rapide **Ctrl+T**
-- **Compagnon IA** + menu **IA ▾** (résumer / reformuler / corriger / traduire / skills)
+- Recherche rapide **Ctrl+T** (texte + sémantique RAG, clavier complet)
+- **Compagnon IA** ancré + menu **IA ▾** (résumer / reformuler / corriger / traduire / skills)
+- **Pastille statut IA** : modèle actif, fenêtre `num_ctx` lue depuis Ollama, état honnête (Prêt / Réflexion / Génération / Hors ligne) ; troncature avant envoi calibrée sur ce `num_ctx` (plus de seuil fixe arbitraire)
 - **19 skills** de conception avec modes explicites (`transform`, `derive`, `format`, `generate`) — catalogue complet pour le routeur, panneau « Skills rapides » (neuf entrées `inMenu`) — [Docs/Scribe_Cerveau_Skills.md](Docs/Scribe_Cerveau_Skills.md)
 - **Aperçu systématique** : toute proposition IA (menu, skill ou prompt) s’affiche avant application ; cible = sélection ou note entière ; sélections ambiguës refusées ; notes sources RAG listées sous la proposition
 - **Pipeline Ollama** : appels unifiés sur `/api/chat` (`system` / `user` avec balises `<note>` / `<contexte_rag>` pour limiter l’injection de prompt) ; streaming annulable avec **timeout par fragment** ; taille de contexte `num_ctx` par paliers (8k / 16k / 32k, plafonnée via `/api/show`) ; erreurs HTTP Ollama explicites ; modèles d’embedding exclus de la liste des modèles de chat

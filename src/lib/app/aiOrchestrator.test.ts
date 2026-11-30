@@ -15,7 +15,7 @@ vi.mock("$lib/ai/rag", () => ({
 import { invoke } from "$lib/tauri/api";
 import { notify } from "$lib/stores/notifications";
 import { fetchRagContext } from "$lib/ai/rag";
-import { AI_CONTENT_SOFT_LIMIT } from "$lib/ai/promptBudget";
+import { contentSoftLimitFromNumCtx } from "$lib/ai/aiStatus";
 import { runAiAction, runSkill, type AiOrchestratorDeps } from "./aiOrchestrator";
 import { aiQueue, resetAiQueue } from "$lib/stores/aiQueue.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
@@ -119,7 +119,8 @@ describe("runSkill", () => {
   });
 
   it("warns when note content exceeds soft limit before LLM call", async () => {
-    const longBody = "x".repeat(AI_CONTENT_SOFT_LIMIT + 500);
+    const softLimit = contentSoftLimitFromNumCtx(null);
+    const longBody = "x".repeat(softLimit + 500);
     vi.mocked(invoke).mockResolvedValue("Texte clarifié.");
     await runSkill(
       baseDeps({
@@ -133,6 +134,6 @@ describe("runSkill", () => {
     const call = vi.mocked(invoke).mock.calls.find((c) => c[0] === "ollama_custom_prompt_stream");
     const payload = call?.[1] as { content: string; mode: string };
     expect(payload.mode).toBe("transform");
-    expect(payload.content.length).toBe(AI_CONTENT_SOFT_LIMIT);
+    expect(payload.content.length).toBe(softLimit);
   });
 });

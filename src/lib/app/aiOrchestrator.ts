@@ -106,6 +106,7 @@ export type AiOrchestratorDeps = {
   editorSelection: TextSelection | null;
   ollamaAvailable: boolean;
   activeModel: string;
+  effectiveNumCtx?: number | null;
   entries: VaultEntry[];
   ensureOllamaRunning: (silent?: boolean) => Promise<boolean>;
   openSettings: () => void;
@@ -472,7 +473,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
       ragContext = ragPacked || null;
     }
 
-    const contentPacked = packContentForAi(promptContent);
+    const contentPacked = packContentForAi(promptContent, deps.effectiveNumCtx);
     if (contentPacked.truncated) {
       notify({
         kind: "warning",
@@ -831,7 +832,7 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
     const ragForPrompt = wantsRag
       ? await fetchRagContext(targetText.slice(0, 800), pathAtStart)
       : { context: "", sources: [], sourceRefs: [] };
-    const packed = packContentForAi(targetText);
+    const packed = packContentForAi(targetText, deps.effectiveNumCtx);
     if (packed.truncated) {
       notify({
         kind: "warning",
@@ -954,7 +955,7 @@ export async function runSuggestionAdjustment(
 
     deps.setStatus("Ajustement de la proposition…");
     const instruction = buildAdjustmentInstruction(adjustment);
-    const packed = packContentForAi(target);
+    const packed = packContentForAi(target, deps.effectiveNumCtx);
     const result = await invokeOllamaStreamCommand(
       "ollama_custom_prompt_stream",
       {
@@ -1007,6 +1008,7 @@ export function aiOrchestratorDepsFromPage(state: {
   editorSelection: TextSelection | null;
   ollamaAvailable: boolean;
   activeModel: string;
+  effectiveNumCtx?: number | null;
   entries: VaultEntry[];
   ensureOllamaRunning: (silent?: boolean) => Promise<boolean>;
   openSettings: () => void;

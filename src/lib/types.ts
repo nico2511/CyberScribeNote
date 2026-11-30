@@ -23,6 +23,8 @@ export interface OllamaStatus {
   selectedModel: string;
   networkMode: string;
   isLocalhost: boolean;
+  /** Fenêtre de contexte effective du modèle actif (`/api/show`), si connue. */
+  effectiveNumCtx?: number | null;
   ollamaHostEnv?: string;
   ollamaModelsEnv?: string;
   networkGuidance?: string;
