@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rebaseSelectionInContent } from "./selectionRebase";
+import { rebaseSelectionInContent, resolveSelectionInDocument } from "./selectionRebase";
 import { resolveSelectionRangeWithRebase } from "$lib/app/applySuggestion";
 
 const anchor = "Le chat dort sur le canapé.";
@@ -38,6 +38,33 @@ describe("rebaseSelectionInContent", () => {
     const edited = "Le chien court dans le jardin.";
     const range = rebaseSelectionInContent(edited, selection, anchor);
     expect(range).toBeNull();
+  });
+});
+
+describe("resolveSelectionInDocument", () => {
+  it("liste les occurrences avec lignes et extraits", () => {
+    const content = "Entête. alpha beta alpha";
+    const result = resolveSelectionInDocument(content, { start: 0, end: 5, text: "alpha" });
+    expect(result.status).toBe("ambiguous");
+    if (result.status === "ambiguous") {
+      expect(result.occurrences).toHaveLength(2);
+      expect(result.occurrences[0].previewBefore.length).toBeGreaterThan(0);
+      expect(result.recommendedIndex).toBeDefined();
+    }
+  });
+
+  it("résout avec occurrenceIndex", () => {
+    const content = "Entête. alpha beta alpha";
+    const result = resolveSelectionInDocument(
+      content,
+      { start: 0, end: 5, text: "alpha" },
+      undefined,
+      { occurrenceIndex: 0 },
+    );
+    expect(result.status).toBe("resolved");
+    if (result.status === "resolved") {
+      expect(content.slice(result.range.start, result.range.end)).toBe("alpha");
+    }
   });
 });
 

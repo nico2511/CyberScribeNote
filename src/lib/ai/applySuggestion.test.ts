@@ -5,11 +5,12 @@ import {
   planSuggestionsForNote,
   resolveSelectionRange,
   resolveSelectionRangeWithRebase,
+  resolveSelectionWithStatus,
   simulateVirtualApply,
   type ApplySuggestionDeps,
 } from "$lib/app/applySuggestion";
 import * as notifications from "$lib/stores/notifications";
-import { aiQueue, resetAiQueue } from "$lib/stores/aiQueue.svelte";
+import { aiQueue, ambiguousSelectionFor, resetAiQueue } from "$lib/stores/aiQueue.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 import type { AiSuggestion } from "$lib/types";
 
@@ -154,17 +155,34 @@ describe("applySuggestion — cas limites", () => {
     noteSession.content = "foo bar foo";
   });
 
-  it("refuse une sélection ambiguë (texte présent deux fois)", () => {
-    noteSession.content = "alpha beta alpha";
+  it("expose les occurrences quand le texte dupliqué a glissé", () => {
+    noteSession.content = "Préfixe ajouté. alpha beta alpha";
     pushMockSuggestion({
       id: "amb",
       proposedText: "ALPHA beta alpha",
       originalText: "alpha",
-      selection: { start: 6, end: 11, text: "alpha" },
+      selection: { start: 0, end: 5, text: "alpha" },
     });
     const ok = applySuggestion(minimalDeps(), "amb");
     expect(ok).toBe(false);
-    expect(noteSession.content).toBe("alpha beta alpha");
+    expect(noteSession.content).toBe("Préfixe ajouté. alpha beta alpha");
+    const pick = ambiguousSelectionFor("amb");
+    expect(pick?.occurrences).toHaveLength(2);
+    expect(pick?.occurrences[0].lineNumber).toBe(1);
+    expect(typeof pick?.recommendedIndex).toBe("number");
+  });
+
+  it("applique uniquement l'occurrence choisie", () => {
+    noteSession.content = "Préfixe ajouté. alpha beta alpha";
+    pushMockSuggestion({
+      id: "amb2",
+      proposedText: "ALPHA",
+      originalText: "alpha",
+      selection: { start: 0, end: 5, text: "alpha" },
+    });
+    const ok = applySuggestion(minimalDeps(), "amb2", undefined, { occurrenceIndex: 1 });
+    expect(ok).toBe(true);
+    expect(noteSession.content).toBe("Préfixe ajouté. alpha beta ALPHA");
   });
 
   it("ignore une suggestion d'une autre note et la retire", () => {
@@ -273,10 +291,25 @@ describe("resolveSelectionRange — markdown inline", () => {
     expect(content.slice(range!.start, range!.end)).toBe("[[MaNote]]");
   });
 
-  it("refuse une sélection ambiguë malgré le tolérant markdown", () => {
+  it("applique sans friction quand l'offset exact pointe encore vers le bon passage", () => {
     const content = "**mot** et encore **mot**";
     const range = resolveSelectionRange(content, { start: 2, end: 5, text: "mot" });
-    expect(range).toBeNull();
+    expect(range).not.toBeNull();
+    expect(content.slice(range!.start, range!.end)).toContain("mot");
+  });
+
+  it("retourne les occurrences quand le texte dupliqué ne correspond plus à l'offset", () => {
+    const content = "Préfixe. alpha beta alpha";
+    const status = resolveSelectionWithStatus(content, {
+      start: 0,
+      end: 5,
+      text: "alpha",
+    });
+    expect(status.status).toBe("ambiguous");
+    if (status.status === "ambiguous") {
+      expect(status.occurrences).toHaveLength(2);
+      expect(status.recommendedIndex).toBeDefined();
+    }
   });
 });
 
