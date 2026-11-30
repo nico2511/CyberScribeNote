@@ -1,6 +1,7 @@
 import { formatSummaryAppendix } from "$lib/ai/languages";
 import { parseTagsProposal } from "$lib/ai/skills";
 import { repairCorruptedWikilinkMarkdown, mergeBodyMarkdown } from "$lib/markdown/bridge";
+import { findPlainTextRangesInMarkdown, locatePlainTextInMarkdown } from "$lib/markdown/plainRange";
 import { locateSelectionInContent } from "$lib/note/caret";
 import { noteBody, setFrontmatterTags } from "$lib/note/frontmatter";
 import { replaceTextRange } from "$lib/voice/commands";
@@ -41,6 +42,11 @@ export function resolveSelectionRange(
   if (!text) return null;
 
   if (start >= 0 && end <= content.length && content.slice(start, end) === text) {
+    const plainAtOffset = findPlainTextRangesInMarkdown(content, text);
+    if (plainAtOffset.length > 1) return null;
+    if (plainAtOffset.length === 1) {
+      return locatePlainTextInMarkdown(content, text, start);
+    }
     return { start, end };
   }
 
@@ -50,10 +56,24 @@ export function resolveSelectionRange(
 
   const located = locateSelectionInContent(content, selection);
   if (located && content.slice(located.start, located.end) === text) {
+    const plainFromLocate = findPlainTextRangesInMarkdown(content, text);
+    if (plainFromLocate.length > 1) return null;
+    if (plainFromLocate.length === 1) {
+      return locatePlainTextInMarkdown(content, text, start);
+    }
     return located;
   }
 
+  const markdownRanges = findPlainTextRangesInMarkdown(content, text);
+  if (markdownRanges.length > 1) return null;
+  if (markdownRanges.length === 1) {
+    return locatePlainTextInMarkdown(content, text, start);
+  }
+
   if (countOccurrences(content, text) === 1) {
+    if (markdownRanges.length === 1) {
+      return locatePlainTextInMarkdown(content, text, start);
+    }
     const idx = content.indexOf(text);
     return { start: idx, end: idx + text.length };
   }
@@ -75,6 +95,10 @@ function refuseApply(deps: ApplySuggestionDeps, message: string, title = "Sugges
 export function applySuggestion(deps: ApplySuggestionDeps, id: string): boolean {
   const suggestion = aiQueue.aiSuggestions.find((s) => s.id === id);
   if (!suggestion) return false;
+
+  const undoPath = noteSession.selectedPath;
+  const undoContent = noteSession.content;
+
   if (
     suggestion.notePath &&
     noteSession.selectedPath &&
@@ -119,6 +143,23 @@ export function applySuggestion(deps: ApplySuggestionDeps, id: string): boolean 
       setTimeout(() => deps.refreshBuddyTip(), 1800);
     }
     deps.setStatus("Tags appliqués au frontmatter.");
+    notify({
+      kind: "success",
+      title: "Suggestion appliquée",
+      message: "Tags appliqués au frontmatter.",
+      key: "suggestion-applied-undo",
+      durationMs: 8000,
+      actions: [
+        {
+          label: "Annuler",
+          onClick: () => {
+            if (undoPath && noteSession.selectedPath === undoPath) {
+              deps.onContentChange(undoContent);
+            }
+          },
+        },
+      ],
+    });
     return true;
   }
 
@@ -187,5 +228,25 @@ export function applySuggestion(deps: ApplySuggestionDeps, id: string): boolean 
   deps.setStatus(
     suggestion.action === "summarize" ? "Résumé ajouté en fin de note." : "Suggestion appliquée.",
   );
+  notify({
+    kind: "success",
+    title: "Suggestion appliquée",
+    message:
+      suggestion.action === "summarize"
+        ? "Résumé ajouté en fin de note."
+        : "Modification enregistrée sur la note.",
+    key: "suggestion-applied-undo",
+    durationMs: 8000,
+    actions: [
+      {
+        label: "Annuler",
+        onClick: () => {
+          if (undoPath && noteSession.selectedPath === undoPath) {
+            deps.onContentChange(undoContent);
+          }
+        },
+      },
+    ],
+  });
   return true;
 }

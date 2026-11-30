@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applySuggestion, type ApplySuggestionDeps } from "$lib/app/applySuggestion";
+import {
+  applySuggestion,
+  resolveSelectionRange,
+  type ApplySuggestionDeps,
+} from "$lib/app/applySuggestion";
+import * as notifications from "$lib/stores/notifications";
 import { aiQueue, resetAiQueue } from "$lib/stores/aiQueue.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 import type { AiSuggestion } from "$lib/types";
@@ -214,5 +219,71 @@ describe("applySuggestion — cas limites", () => {
     expect(ok).toBe(true);
     expect(noteSession.content).toContain("## Sources");
     expect(noteSession.content).toContain("Début");
+  });
+});
+
+describe("resolveSelectionRange — markdown inline", () => {
+  it("retrouve une sélection en gras", () => {
+    const content = "Début **gras** fin";
+    const range = resolveSelectionRange(content, {
+      start: 6,
+      end: 10,
+      text: "gras",
+    });
+    expect(range).toEqual({ start: 6, end: 14 });
+  });
+
+  it("retrouve une sélection en italique", () => {
+    const content = "Avant *italique* après";
+    const range = resolveSelectionRange(content, {
+      start: 6,
+      end: 14,
+      text: "italique",
+    });
+    expect(range).toEqual({ start: 6, end: 16 });
+  });
+
+  it("retrouve un wikilien", () => {
+    const content = "Voir [[MaNote]] ici";
+    const range = resolveSelectionRange(content, {
+      start: 5,
+      end: 14,
+      text: "[[MaNote]]",
+    });
+    expect(range).not.toBeNull();
+    expect(content.slice(range!.start, range!.end)).toBe("[[MaNote]]");
+  });
+
+  it("refuse une sélection ambiguë malgré le tolérant markdown", () => {
+    const content = "**mot** et encore **mot**";
+    const range = resolveSelectionRange(content, { start: 2, end: 5, text: "mot" });
+    expect(range).toBeNull();
+  });
+});
+
+describe("applySuggestion — toast annuler", () => {
+  beforeEach(() => {
+    resetAiQueue();
+    noteSession.selectedPath = "note.md";
+    noteSession.content = "Texte de base";
+  });
+
+  it("propose un toast Annuler après application réussie", () => {
+    const notifySpy = vi.spyOn(notifications, "notify");
+    pushMockSuggestion({
+      id: "undo1",
+      proposedText: "Texte remplacé",
+      originalText: "Texte de base",
+      action: "reformulate",
+    });
+    const ok = applySuggestion(minimalDeps(), "undo1");
+    expect(ok).toBe(true);
+    expect(notifySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Suggestion appliquée",
+        actions: expect.arrayContaining([expect.objectContaining({ label: "Annuler" })]),
+      }),
+    );
+    notifySpy.mockRestore();
   });
 });
