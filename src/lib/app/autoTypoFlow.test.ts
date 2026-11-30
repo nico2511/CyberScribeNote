@@ -3,6 +3,7 @@ import { resetInvokeImpl, setInvokeImpl } from "$lib/tauri/api";
 import * as scanTypos from "$lib/note/scanTypos";
 import * as autoTypo from "$lib/ai/autoTypo";
 import { aiQueue, resetAiQueue } from "$lib/stores/aiQueue.svelte";
+import * as noteSessionStore from "$lib/stores/noteSession.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 import {
   canApplyAutoTypoAiCorrection,
@@ -125,6 +126,26 @@ describe("runBatchAutoTypoFix — course asynchrone IA", () => {
     const deps = minimalDeps();
     await runBatchAutoTypoFix(deps);
     expect(ollamaCalled).not.toHaveBeenCalled();
+  });
+
+  it("délègue la correction locale aux patchs éditeur", async () => {
+    vi.spyOn(noteSessionStore, "persistNote").mockResolvedValue(undefined);
+    vi.spyOn(autoTypo, "lineNeedsAiTypoFix").mockReturnValue(false);
+    vi.spyOn(scanTypos, "scanBodyTypoLines").mockReturnValue([]);
+    vi.spyOn(autoTypo, "autoFixAllTypoLines").mockImplementation((content, caret = 0) => ({
+      content: content.replace("fote", "faute"),
+      count: 1,
+      caret,
+    }));
+    const applyTextPatches = vi.fn((patches: { start: number; end: number; insert: string }[]) => {
+      expect(patches.length).toBeGreaterThan(0);
+      noteSession.content = "frase avec faute";
+      return patches.length;
+    });
+    const deps = minimalDeps({ applyTextPatches });
+    await runBatchAutoTypoFix(deps);
+    expect(applyTextPatches).toHaveBeenCalledOnce();
+    expect(noteSession.content).toBe("frase avec faute");
   });
 
   it("ne remplace pas la ligne si l'utilisateur l'a modifiée pendant Ollama", async () => {
