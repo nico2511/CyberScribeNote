@@ -6,6 +6,29 @@ Le menu IA ▾ reste le geste unitaire (résumer, reformuler, corriger, traduire
 
 Tout reste offline-first. Ollama est local. Aucune API cloud.
 
+## Parcours interface (vagues UX 1–2)
+
+| Raccourci / geste | Effet |
+| --- | --- |
+| `Ctrl+K` | Palette Scribe unique : 19 skills en 4 intentions, Cerveau, prompt libre |
+| `Ctrl+.` | Mode focus (panneaux latéraux masqués) |
+| `Ctrl+T` | Recherche rapide clavier, notes récentes, bascule Texte / Sémantique RAG |
+| `Ctrl+clic` sur `[[wikilien]]` | Ouvre la note ou en crée une |
+| `[[` dans l’éditeur | Autocomplétion des titres du vault |
+| Sélection de texte | Barre flottante : Reformuler, Corriger, Raccourcir, ✦ Demander…, B/I/Lien |
+
+**Panneau Compagnon** (latéral, ancré, redimensionnable) :
+
+- Onglets **Propositions** (avec sources RAG), **Contexte** (notes proches, rétroliens), **Historique IA**
+- Trois favoris + entrée « Tous les skills »
+- Préférences du panneau dans **Réglages** (`Ctrl+,`)
+
+**Propositions IA** : bouton **Ajuster…** (jusqu’à 2 tours ancrés sur la même suggestion), menu **Appliquer ▾** (Remplacer, Au curseur, En fin de note, Nouvelle note liée avec wikilien retour), rebasage par paragraphe, streaming avec **Annuler**.
+
+**Pastille IA** (barre haute, barre d’action, en-tête Compagnon) : `modèle · ctx Nk · état` — le `num_ctx` effectif vient du modèle Ollama actif ; la troncature avant envoi suit cette fenêtre (marge réservée pour consignes et réponse).
+
+**Import MarkItDown** : choix du dossier de destination + actions rapides après import. **Voix** : « Scribe, … » respecte la sélection quand elle existe.
+
 ## Thèmes
 
 Chaque skill du catalogue TypeScript porte un `theme`. Le `group` (`shape` | `write` | `connect`) range les boutons du menu court.
@@ -97,7 +120,7 @@ Même `SkillId`, mêmes thèmes, même plan. v1 ne lit pas encore ces fichiers.
 1. Le **routeur** reste **déterministe** (`source: "rules"`). Ce n’est pas une skill : il choisit le plan, il ne rédige pas, il ne contacte pas Ollama.
 2. Crochet optionnel `classify` (synchrone). S’il lance, renvoie `null`, ou une confiance plus basse, le plan règles reste.
 3. **Chaque skill du catalogue passe par Ollama** pour rédiger (`needsLlm: true`, appel IPC puis `/api/chat` côté Rust). Indexer un dossier et les notes liées peuvent encore lire le vault ou le RAG en local, uniquement pour *collecter* le contexte injecté dans le prompt.
-4. Si Ollama est coupé : `ensureOllamaRunning`, puis les réglages. Aucune skill n’écrit une suggestion « comme l’IA » avec un filet local. L’échec est explicite, en français.
+4. Si Ollama est coupé : `ensureOllamaRunning`, puis les réglages. Aucune skill n’écrit une suggestion « comme l’IA » avec un filet local. L’échec est explicite, en français. La pastille affiche **Hors ligne**.
 5. Scribe propose encore un tip sans routeur texte : note vide, fence ouverte, lien seul, ou note longue sans brief ni tags (plan d’analyse). Le tip n’écrit rien.
 
 Lancer un plan ouvre le compagnon et enchaîne les skills. Chacune reste une **suggestion** à appliquer ou ignorer, sauf Indexer dossier qui enregistre `sommaire.md` uniquement avec le texte renvoyé par Ollama. Rien n’est écrit dans la note tout seul.
@@ -108,7 +131,6 @@ Il n’y a plus de promesse « skill locale, zéro hallucination » pour le cata
 
 - Pas d’API cloud, pas de nouveau fournisseur de modèle.
 - Pas de remplacement de l’éditeur TipTap.
-- Pas de réécriture du menu IA ▾ ni de `+page.svelte` au-delà du branchement du plan.
 - Pas d’exécution silencieuse d’un pipeline LLM sans clic ou commande explicite.
 - Pas de skills Markdown chargées dans cette version.
 

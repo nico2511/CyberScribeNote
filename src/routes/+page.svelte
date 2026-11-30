@@ -190,6 +190,7 @@
   });
 
   let activeModel = $derived(activeOllamaModel());
+  let effectiveNumCtx = $derived(ollamaSession.status.effectiveNumCtx ?? null);
   let chatModelMissing = $derived(activeChatModelMissing());
 
   $effect(() => {
@@ -481,6 +482,7 @@
       editorSelection,
       ollamaAvailable: ollamaSession.status.available,
       activeModel,
+      effectiveNumCtx,
       entries: vaultStore.entries,
       ensureOllamaRunning,
       openSettings,
@@ -1001,6 +1003,11 @@
     voiceHotkey={voiceSession.status.hotkey}
     ollamaAvailable={ollamaSession.status.available}
     activeModel={activeModel}
+    {effectiveNumCtx}
+    aiLoading={aiQueue.aiLoading}
+    proactiveLoading={aiQueue.proactiveLoading}
+    streamPreviewLength={aiQueue.streamPreview.length}
+    activeStream={Boolean(aiQueue.aiLoading && aiQueue.activeRequestId)}
     chatModelMissing={chatModelMissing}
     {statusMessage}
     {theme}
@@ -1051,9 +1058,13 @@
         onForceSave={() => forceSaveCurrentNote()}
         ollamaAvailable={ollamaSession.status.available}
         aiLoading={aiQueue.aiLoading}
+        activeModel={activeModel}
+        {effectiveNumCtx}
+        proactiveLoading={aiQueue.proactiveLoading}
+        streamPreviewLength={aiQueue.streamPreview.length}
+        activeStream={Boolean(aiQueue.aiLoading && aiQueue.activeRequestId)}
         companionOpen={aiQueue.companionOpen}
         companionBusy={aiQueue.aiLoading || aiQueue.proactiveLoading}
-        companionBusyLabel={aiQueue.aiLoading ? "Scribe travaille…" : aiQueue.proactiveLoading ? "Analyse…" : ""}
         onChange={handleContentChange}
         onSave={() => noteSession.selectedPath && persistNote(noteSession.selectedPath, noteSession.content)}
         onAiAction={handleAiAction}
@@ -1117,6 +1128,8 @@
           {skillRouteContext}
           onSkillPlan={(ids) => void handleSkillPlan(ids)}
           ollamaAvailable={ollamaSession.status.available}
+          activeModel={activeModel}
+          {effectiveNumCtx}
           onApply={applySuggestion}
           onAdjust={handleSuggestionAdjust}
           onDismiss={dismissSuggestionWithHistory}

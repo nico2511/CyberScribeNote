@@ -1,5 +1,6 @@
 <script lang="ts">
   import PixelIcon from "$lib/components/PixelIcon.svelte";
+  import AiStatusPill from "$lib/components/AiStatusPill.svelte";
   import type { ThemeMode } from "$lib/types";
 
   interface Props {
@@ -7,6 +8,11 @@
     voiceHotkey: string;
     ollamaAvailable: boolean;
     activeModel: string;
+    effectiveNumCtx?: number | null;
+    aiLoading?: boolean;
+    proactiveLoading?: boolean;
+    streamPreviewLength?: number;
+    activeStream?: boolean;
     chatModelMissing?: boolean;
     statusMessage: string;
     theme: ThemeMode;
@@ -24,6 +30,11 @@
     voiceHotkey,
     ollamaAvailable,
     activeModel,
+    effectiveNumCtx = null,
+    aiLoading = false,
+    proactiveLoading = false,
+    streamPreviewLength = 0,
+    activeStream = false,
     chatModelMissing = false,
     statusMessage,
     theme,
@@ -53,17 +64,23 @@
     </button>
     <button
       type="button"
-      class="rounded-lg px-1 transition hover:bg-surface-muted {ollamaAvailable ? '' : 'text-accent-blue'}"
+      class="rounded-lg transition hover:bg-surface-muted"
       onclick={onOllamaClick}
-      title={ollamaAvailable ? "Ollama connecté — réglages" : "Cliquer pour démarrer Ollama"}
+      title="Statut IA locale — ouvrir les réglages Ollama"
     >
-      Ollama : {ollamaAvailable ? "connecté" : "hors ligne"}
-      {#if ollamaAvailable}
-        · {activeModel}{#if chatModelMissing}
-          <span class="text-danger"> (non installé)</span>
-        {/if}
-      {/if}
+      <AiStatusPill
+        model={activeModel}
+        {effectiveNumCtx}
+        {ollamaAvailable}
+        {aiLoading}
+        {proactiveLoading}
+        {streamPreviewLength}
+        {activeStream}
+      />
     </button>
+    {#if chatModelMissing && ollamaAvailable}
+      <span class="text-danger">Modèle non installé</span>
+    {/if}
     {#if statusMessage}
       <span class="text-accent-blue">· {statusMessage}</span>
     {/if}

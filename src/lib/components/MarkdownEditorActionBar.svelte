@@ -2,10 +2,16 @@
   import type { AiAction } from "$lib/types";
   import type { TextSelection } from "$lib/voice/commands";
   import { TRANSLATE_LANGUAGES, type TranslateLang } from "$lib/ai/languages";
+  import AiStatusPill from "$lib/components/AiStatusPill.svelte";
 
   interface Props {
     ollamaAvailable: boolean;
     aiLoading: boolean;
+    activeModel?: string;
+    effectiveNumCtx?: number | null;
+    proactiveLoading?: boolean;
+    streamPreviewLength?: number;
+    activeStream?: boolean;
     selection: TextSelection | null;
     companionOpen?: boolean;
     companionBusy?: boolean;
@@ -28,6 +34,11 @@
   let {
     ollamaAvailable,
     aiLoading,
+    activeModel = "",
+    effectiveNumCtx = null,
+    proactiveLoading = false,
+    streamPreviewLength = 0,
+    activeStream = false,
     selection,
     companionOpen = false,
     companionBusy = false,
@@ -167,9 +178,7 @@
             aria-hidden="true"
           ></span>
         {/if}
-        <span class="relative z-[1]">
-          {companionBusy ? companionBusyLabel || "Scribe travaille…" : "Compagnon IA"}
-        </span>
+        <span class="relative z-[1]">Compagnon IA</span>
       </button>
     {/if}
     <button
@@ -294,4 +303,15 @@
   >
     Sauver
   </button>
+
+  <AiStatusPill
+    class="hidden max-w-[min(14rem,32vw)] sm:inline-flex"
+    model={activeModel}
+    {effectiveNumCtx}
+    {ollamaAvailable}
+    {aiLoading}
+    {proactiveLoading}
+    {streamPreviewLength}
+    {activeStream}
+  />
 </div>

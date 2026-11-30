@@ -59,6 +59,11 @@
     onForceSave?: () => void | Promise<void>;
     ollamaAvailable: boolean;
     aiLoading: boolean;
+    activeModel?: string;
+    effectiveNumCtx?: number | null;
+    proactiveLoading?: boolean;
+    streamPreviewLength?: number;
+    activeStream?: boolean;
     onChange: (value: string) => void;
     onSave: () => void;
     onAiAction: (request: AiActionRequest) => void;
@@ -108,6 +113,11 @@
     onForceSave,
     ollamaAvailable,
     aiLoading,
+    activeModel = "",
+    effectiveNumCtx = null,
+    proactiveLoading = false,
+    streamPreviewLength = 0,
+    activeStream = false,
     onChange,
     onSave,
     onAiAction,
@@ -1066,6 +1076,11 @@
     <MarkdownEditorActionBar
       {ollamaAvailable}
       {aiLoading}
+      {activeModel}
+      {effectiveNumCtx}
+      {proactiveLoading}
+      {streamPreviewLength}
+      {activeStream}
       {selection}
       {companionOpen}
       {companionBusy}

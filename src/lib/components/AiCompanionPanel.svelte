@@ -34,6 +34,7 @@
   import type { BacklinkHit } from "$lib/vault/backlinks";
   import type { AiSessionHistoryEntry } from "$lib/stores/aiSessionHistory";
   import { aiQueue } from "$lib/stores/aiQueue.svelte";
+  import AiStatusPill from "$lib/components/AiStatusPill.svelte";
   import { cancelOllamaStream } from "$lib/app/ollamaStream";
   import type { ApplyDestination } from "$lib/ai/proposalDestinations";
   import {
@@ -53,6 +54,8 @@
     customTargetLabel?: string;
     notePath?: string | null;
     ollamaAvailable?: boolean;
+    activeModel?: string;
+    effectiveNumCtx?: number | null;
     onToggleRecord: () => void;
     onContextChange: (value: string) => void;
     onCustomPrompt: (prompt: string) => void;
@@ -99,6 +102,8 @@
     customTargetLabel = "note entière",
     notePath = null,
     ollamaAvailable = true,
+    activeModel = "",
+    effectiveNumCtx = null,
     onToggleRecord,
     onContextChange,
     onCustomPrompt,
@@ -452,7 +457,16 @@
         <h3 class="flex items-center gap-1.5 text-sm font-semibold">
           <span class="inline-flex text-accent-lavender">◈</span> Compagnon IA
         </h3>
-        <p class="text-[11px] text-text-muted">Scribe pixel · skills · dictée</p>
+        <AiStatusPill
+          class="mt-1 max-w-full"
+          model={activeModel}
+          {effectiveNumCtx}
+          ollamaAvailable={ollamaAvailable ?? false}
+          {aiLoading}
+          {proactiveLoading}
+          streamPreviewLength={aiQueue.streamPreview.length}
+          activeStream={Boolean(aiLoading && aiQueue.activeRequestId)}
+        />
       </div>
       <div class="flex shrink-0 items-center gap-1">
         {#if !anchored}
