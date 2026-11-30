@@ -4,6 +4,8 @@ import { buildAiProposal } from "$lib/ai/buildProposal";
 import { finalizeCorrection } from "$lib/ai/localCorrect";
 import { isFaithfulCorrection } from "$lib/ai/faithful";
 import { hasMeaningfulDiff } from "$lib/ai/textDiff";
+import { buildTypoPatches } from "$lib/ai/typoPatches";
+import type { TextRangePatch } from "$lib/ai/typoPatches";
 import { scanBodyTypoLines, bodyHasTypoLines } from "$lib/note/scanTypos";
 import type { ParagraphSpan } from "$lib/note/paragraph";
 import { aiQueue, pushSuggestion, stillCurrentAiRequest } from "$lib/stores/aiQueue.svelte";
@@ -23,6 +25,7 @@ export type AutoTypoFlowDeps = {
   scheduleNoteScan: (delayMs?: number) => void;
   showNotice: (detail: string) => void;
   proactiveStatus: { value: string };
+  applyTextPatches?: (patches: TextRangePatch[]) => number;
 };
 
 let busy = false;
@@ -156,20 +159,21 @@ export async function runBatchAutoTypoFix(deps: AutoTypoFlowDeps): Promise<void>
 
     const before = noteSession.content;
     const caretBefore = deps.getLastCaret();
-    const { content: next, count, caret } = autoFixAllTypoLines(noteSession.content, caretBefore);
+    const { content: next, count } = autoFixAllTypoLines(noteSession.content, caretBefore);
     let working = noteSession.content;
     if (count > 0 && next !== before) {
       if (!stillCurrentAiRequest(epochAtStart, pathAtStart)) return;
-      working = next;
-      noteSession.content = next;
-      deps.setLastCaret(caret);
-      deps.setEditorCursor(caret);
-      noteSession.dirty = next !== noteSession.savedContent;
-      deps.scheduleAutoSave();
-      if (noteSession.selectedPath) await persistNote(noteSession.selectedPath, next);
-      deps.showNotice(
-        `✓ ${count} faute${count > 1 ? "s" : ""} corrigée${count > 1 ? "s" : ""} automatiquement`,
-      );
+      const patches = buildTypoPatches(before, next, { caret: caretBefore });
+      const applied = patches.length > 0 ? (deps.applyTextPatches?.(patches) ?? 0) : 0;
+      if (applied > 0) {
+        working = noteSession.content;
+        noteSession.dirty = working !== noteSession.savedContent;
+        deps.scheduleAutoSave();
+        if (noteSession.selectedPath) await persistNote(noteSession.selectedPath, working);
+        deps.showNotice(
+          `✓ ${applied} faute${applied > 1 ? "s" : ""} corrigée${applied > 1 ? "s" : ""} automatiquement`,
+        );
+      }
     }
     await runAiTypoFixPass(deps, working);
     deps.proactiveStatus.value = bodyHasTypoLines(noteSession.content)

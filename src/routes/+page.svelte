@@ -89,6 +89,7 @@
   } from "$lib/app/proactiveScan";
   import { maybeAutoSummarize } from "$lib/app/autoSummarize";
   import { createAutoTypoNotice, runBatchAutoTypoFix } from "$lib/app/autoTypoFlow";
+  import type { TextRangePatch } from "$lib/ai/typoPatches";
   import { parseNoteContext, setNoteContext, noteBody } from "$lib/note/frontmatter";
   import { dismissToast, notify } from "$lib/stores/notifications";
   import {
@@ -167,6 +168,9 @@
   let autoTypoFixEnabled = $state(false);
   let autoSummarizeEnabled = $state(false);
   let customPromptFocused = $state(false);
+  let noteEditorHandle = $state<{ applyTargetedTextPatches: (patches: TextRangePatch[]) => number } | null>(
+    null,
+  );
   let editorCursor = $state<number | null>(null);
   let editorSelection = $state<TextSelection | null>(null);
   /** Dernière position curseur connue (pour insérer la dictée au bon endroit). */
@@ -252,6 +256,8 @@
       scheduleNoteScan,
       showNotice: showAutoTypoNotice,
       proactiveStatus: proactiveStatusRef,
+      applyTextPatches: (patches: TextRangePatch[]) =>
+        noteEditorHandle?.applyTargetedTextPatches(patches) ?? 0,
     };
   }
 
@@ -1073,6 +1079,7 @@
       <div class="flex min-h-0 min-w-0 flex-1 gap-2">
       <div class="min-h-0 min-w-0 flex-1">
       <MarkdownEditor
+        bind:this={noteEditorHandle}
         content={noteSession.content}
         {title}
         notePath={noteSession.selectedPath}

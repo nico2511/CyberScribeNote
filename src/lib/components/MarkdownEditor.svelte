@@ -45,6 +45,8 @@
     wikilinkAtCursor,
     wikilinkTargetExists,
   } from "$lib/vault/wikilinkEditor";
+  import type { TextRangePatch } from "$lib/ai/typoPatches";
+  import { sortPatchesDescending } from "$lib/ai/typoPatches";
 
   interface Props {
     content: string;
@@ -380,6 +382,50 @@
     if (!editor) return fullMarkdownFromEditor().length;
     const { from } = editor.state.selection;
     return prosePosToMdOffset(from);
+  }
+
+  /** Applique des corrections orthographiques sans réécriture globale du document. */
+  export function applyTargetedTextPatches(patches: TextRangePatch[]): number {
+    if (!editor || patches.length === 0) return 0;
+
+    const md = fullMarkdownFromEditor();
+    const ordered = sortPatchesDescending(patches);
+    const steps: Array<{ from: number; to: number; insert: string }> = [];
+
+    for (const patch of ordered) {
+      if (patch.start < 0 || patch.end > md.length || patch.start > patch.end) continue;
+      const expected = md.slice(patch.start, patch.end);
+      const from = mdOffsetToPos(md, patch.start);
+      const to = mdOffsetToPos(md, patch.end);
+      if (to < from) continue;
+
+      const actual = editor.state.doc.textBetween(from, to, "\n", "\n");
+      if (actual !== expected && actual !== expected.replace(/\r/g, "")) continue;
+
+      steps.push({ from, to, insert: patch.insert });
+    }
+
+    if (!steps.length) return 0;
+    steps.sort((a, b) => b.from - a.from || b.to - a.to);
+
+    applyingExternal = true;
+    const applied = editor
+      .chain()
+      .command(({ tr, dispatch }) => {
+        for (const step of steps) {
+          if (step.insert.length > 0 || step.to > step.from) {
+            tr.insertText(step.insert, step.from, step.to);
+          }
+        }
+        if (dispatch) dispatch(tr);
+        return true;
+      })
+      .run();
+    applyingExternal = false;
+
+    if (!applied) return 0;
+    emitChange();
+    return steps.length;
   }
 
   function scheduleAutoTypoCheck() {
