@@ -160,6 +160,14 @@
   onClose={onSettingsClose}
   {onOllamaUpdated}
   {onVaultChanged}
+  {buddyEnabled}
+  {autoTypoFixEnabled}
+  {proactiveEnabled}
+  {autoSummarizeEnabled}
+  {onBuddyToggle}
+  {onAutoTypoToggle}
+  {onAutoSummarizeToggle}
+  {onProactiveToggle}
 />
 
 <VoiceOverlay
@@ -178,17 +186,9 @@
   {suggestions}
   {aiLoading}
   {proactiveLoading}
-  {proactiveEnabled}
-  {autoTypoFixEnabled}
-  {autoSummarizeEnabled}
-  {buddyEnabled}
   {proactiveStatus}
   {customTargetLabel}
   {onContextChange}
-  {onProactiveToggle}
-  {onAutoTypoToggle}
-  {onAutoSummarizeToggle}
-  {onBuddyToggle}
   {onCustomPrompt}
   {onSkill}
   {skillRouteContext}

@@ -26,6 +26,7 @@
   import SettingsMarkitdownSection from "$lib/components/settings/SettingsMarkitdownSection.svelte";
   import SettingsVoiceSection from "$lib/components/settings/SettingsVoiceSection.svelte";
   import SettingsUpdateSection from "$lib/components/settings/SettingsUpdateSection.svelte";
+  import SettingsAssistantSection from "$lib/components/settings/SettingsAssistantSection.svelte";
 
   interface Props {
     open: boolean;
@@ -33,9 +34,31 @@
     onClose: () => void;
     onOllamaUpdated: (status: OllamaStatus) => void;
     onVaultChanged?: (path: string) => void;
+    buddyEnabled?: boolean;
+    autoTypoFixEnabled?: boolean;
+    proactiveEnabled?: boolean;
+    autoSummarizeEnabled?: boolean;
+    onBuddyToggle?: (enabled: boolean) => void;
+    onAutoTypoToggle?: (enabled: boolean) => void;
+    onProactiveToggle?: (enabled: boolean) => void;
+    onAutoSummarizeToggle?: (enabled: boolean) => void;
   }
 
-  let { open, vaultPath = "", onClose, onOllamaUpdated, onVaultChanged }: Props = $props();
+  let {
+    open,
+    vaultPath = "",
+    onClose,
+    onOllamaUpdated,
+    onVaultChanged,
+    buddyEnabled = true,
+    autoTypoFixEnabled = true,
+    proactiveEnabled = false,
+    autoSummarizeEnabled = false,
+    onBuddyToggle = () => {},
+    onAutoTypoToggle = () => {},
+    onProactiveToggle = () => {},
+    onAutoSummarizeToggle = () => {},
+  }: Props = $props();
 
   let detect = $state<OllamaDetect | null>(null);
   let status = $state<OllamaStatus | null>(null);
@@ -569,6 +592,17 @@
           {installVoiceDeps}
           {preloadWhisper}
           {applyVoiceConfig}
+        />
+
+        <SettingsAssistantSection
+          {buddyEnabled}
+          {autoTypoFixEnabled}
+          {proactiveEnabled}
+          {autoSummarizeEnabled}
+          {onBuddyToggle}
+          {onAutoTypoToggle}
+          {onProactiveToggle}
+          {onAutoSummarizeToggle}
         />
 
         <SettingsUpdateSection

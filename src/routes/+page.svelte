@@ -35,6 +35,8 @@
     saveAutoTypoFixEnabled,
     loadAutoSummarizeEnabled,
     saveAutoSummarizeEnabled,
+    loadCompanionOpen,
+    saveCompanionOpen,
   } from "$lib/stores/companion";
   import { type AiActionRequest, type TextSelection } from "$lib/voice/commands";
   import { type SkillId } from "$lib/ai/skills";
@@ -95,7 +97,8 @@
     silenceAiHelpers as markAiQuiet,
     isAiQuiet,
     dismissSuggestion,
-    clearSuggestionsForNote,
+    dismissAllSuggestionsForNote,
+    suggestionsForActiveNote,
     editorHighlightFromSuggestions,
     resetAiQueue,
   } from "$lib/stores/aiQueue.svelte";
@@ -119,6 +122,7 @@
   let splashOpen = $state(false);
   let setupOpen = $state(false);
   let startupReady = $state(false);
+  let companionPersistReady = $state(false);
   let historyOpen = $state(false);
   $effect(() => {
     noteSession.selectedPath;
@@ -404,11 +408,9 @@
         if (fullTypoScanTimer) clearTimeout(fullTypoScanTimer);
       },
       onLoaded: () => {
-        clearSuggestionsForNote(null);
         editorSelection = null;
         proactiveStatus = "";
         proactiveStatusRef.value = "";
-        aiQueue.companionOpen = true;
         scheduleNoteScan(4000);
         scheduleAutoSummary(45000);
         buddySession.typing = false;
@@ -505,8 +507,12 @@
     await runSkill(aiDeps(), id);
   }
 
+  function setCompanionOpen(open: boolean) {
+    aiQueue.companionOpen = open;
+  }
+
   async function handleSkillPlan(ids: SkillId[]) {
-    aiQueue.companionOpen = true;
+    setCompanionOpen(true);
     await runSkillSequence(ids, handleSkill, (msg) => {
       statusMessage = msg;
     });
@@ -525,7 +531,7 @@
 
 
   function toggleCompanion() {
-    aiQueue.companionOpen = !aiQueue.companionOpen;
+    setCompanionOpen(!aiQueue.companionOpen);
     if (aiQueue.companionOpen) {
       if (autoTypoFixEnabled) void runBatchAutoTypoFix(autoTypoDeps());
       scheduleNoteScan(5000);
@@ -576,7 +582,7 @@
   function handleBuddyAction(action: BuddyAction) {
     handleBuddyActionCore(action, {
       openCompanion: () => {
-        aiQueue.companionOpen = true;
+        setCompanionOpen(true);
       },
       runSkill: (id) => void handleSkill(id),
       runSkillPlan: (ids) => void handleSkillPlan(ids),
@@ -678,6 +684,8 @@
     proactiveEnabled = startup.proactiveEnabled;
     autoTypoFixEnabled = startup.autoTypoFixEnabled;
     autoSummarizeEnabled = startup.autoSummarizeEnabled;
+    aiQueue.companionOpen = loadCompanionOpen();
+    companionPersistReady = true;
 
     unlisteners.push(
       ...(await registerVoiceListeners(
@@ -715,6 +723,12 @@
   $effect(() => {
     if (!startupReady || setupOpen || splashOpen) return;
     void runStartupUpdateCheck();
+  });
+
+  $effect(() => {
+    if (!companionPersistReady) return;
+    const open = aiQueue.companionOpen;
+    saveCompanionOpen(open);
   });
 
   onDestroy(() => {
@@ -852,9 +866,7 @@
   noteSelected={!!noteSession.selectedPath}
   {noteContext}
   notePath={noteSession.selectedPath}
-  suggestions={aiQueue.aiSuggestions.filter(
-    (s) => !s.notePath || s.notePath === noteSession.selectedPath,
-  )}
+  suggestions={suggestionsForActiveNote(noteSession.selectedPath)}
   aiLoading={aiQueue.aiLoading}
   proactiveLoading={aiQueue.proactiveLoading}
   {proactiveEnabled}
@@ -877,8 +889,8 @@
   onSkillPlan={(ids) => void handleSkillPlan(ids)}
   onApplySuggestion={applySuggestion}
   onDismissSuggestion={dismissSuggestion}
-  onDismissAllSuggestions={() => (aiQueue.aiSuggestions = [])}
-  onCompanionClose={() => (aiQueue.companionOpen = false)}
+  onDismissAllSuggestions={() => dismissAllSuggestionsForNote(noteSession.selectedPath)}
+  onCompanionClose={() => setCompanionOpen(false)}
   onCustomPromptFocusChange={(focused) => (customPromptFocused = focused)}
   onDictationToPromptConsumed={() => (voiceSession.pendingPromptDictation = null)}
   buddyVisible={buddySession.enabled}
@@ -886,7 +898,7 @@
   buddyTip={buddySession.tip}
   buddyPanelOpen={aiQueue.companionOpen}
   onBuddyAction={handleBuddyAction}
-  onOpenCompanion={() => (aiQueue.companionOpen = true)}
+  onOpenCompanion={() => setCompanionOpen(true)}
   onDismissBuddyTip={dismissBuddyTip}
   {setupOpen}
   onSetupComplete={() => {

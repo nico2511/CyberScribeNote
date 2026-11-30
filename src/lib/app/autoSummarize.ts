@@ -3,7 +3,7 @@ import { buildAiProposal } from "$lib/ai/buildProposal";
 import { extractExistingSummary, isDuplicateSummary } from "$lib/ai/languages";
 import { fetchRagContext } from "$lib/ai/rag";
 import { noteBody, parseNoteContext } from "$lib/note/frontmatter";
-import { aiQueue, stillCurrentAiRequest } from "$lib/stores/aiQueue.svelte";
+import { aiQueue, pushSuggestion, stillCurrentAiRequest } from "$lib/stores/aiQueue.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 import type { AiSuggestion } from "$lib/types";
 
@@ -85,10 +85,7 @@ export async function maybeAutoSummarize(
       ...(rag.sources.length > 0 ? { sources: rag.sources } : {}),
       reason: "Inactivité d'édition — complément, pas un remplacement",
     };
-    aiQueue.aiSuggestions = [
-      suggestion,
-      ...aiQueue.aiSuggestions.filter((s) => s.notePath === path),
-    ].slice(0, 12);
+    pushSuggestion(suggestion);
     deps.setStatus("Résumé prêt (ajout en fin de note) — appliquez ou ignorez.");
   } catch (e) {
     if (stillCurrentAiRequest(epoch, path)) {

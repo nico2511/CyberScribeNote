@@ -1,3 +1,6 @@
+const COMPANION_OPEN_KEY = "cyberscribenote_companion_open";
+const SKILLS_ACCORDION_KEY = "csn-companion-skills-open";
+const VOICE_ACCORDION_KEY = "csn-companion-voice-open";
 const PROACTIVE_KEY = "csn-companion-proactive";
 const AUTO_TYPO_KEY = "csn-companion-auto-typo";
 const AUTO_SUMMARY_KEY = "csn-companion-auto-summary";
@@ -21,6 +24,34 @@ export const COMPANION_SIZE_PRESETS: Record<
   m: { width: 380, maxHeightRatio: 0.62, label: "M", title: "Moyen" },
   l: { width: 480, maxHeightRatio: 0.85, label: "L", title: "Grand" },
 };
+
+/** Panneau Compagnon ouvert ou fermé (choix utilisateur). */
+export function loadCompanionOpen(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  return localStorage.getItem(COMPANION_OPEN_KEY) === "1";
+}
+
+export function saveCompanionOpen(open: boolean) {
+  localStorage.setItem(COMPANION_OPEN_KEY, open ? "1" : "0");
+}
+
+export function loadCompanionSkillsOpen(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  return localStorage.getItem(SKILLS_ACCORDION_KEY) === "1";
+}
+
+export function saveCompanionSkillsOpen(open: boolean) {
+  localStorage.setItem(SKILLS_ACCORDION_KEY, open ? "1" : "0");
+}
+
+export function loadCompanionVoiceOpen(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  return localStorage.getItem(VOICE_ACCORDION_KEY) === "1";
+}
+
+export function saveCompanionVoiceOpen(open: boolean) {
+  localStorage.setItem(VOICE_ACCORDION_KEY, open ? "1" : "0");
+}
 
 export function loadProactiveEnabled(): boolean {
   if (typeof localStorage === "undefined") return false;
