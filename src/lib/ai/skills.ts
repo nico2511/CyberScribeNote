@@ -340,9 +340,9 @@ export const NOTE_SKILLS: NoteSkill[] = [
   {
     id: "clarify",
     label: "Clarifier",
-    hint: "Même faits, français plus clair — section en fin de note",
+    hint: "Même faits, français plus clair — remplace la sélection ou le corps",
     needsLlm: true,
-    applyMode: "append",
+    applyMode: "replace",
     llmMode: "transform",
     group: "write",
     inMenu: false,
@@ -359,9 +359,9 @@ export const NOTE_SKILLS: NoteSkill[] = [
   {
     id: "shorten",
     label: "Raccourcir",
-    hint: "Version plus courte, mêmes faits",
+    hint: "Version plus courte, mêmes faits — remplace la sélection ou le corps",
     needsLlm: true,
-    applyMode: "append",
+    applyMode: "replace",
     llmMode: "transform",
     group: "write",
     inMenu: false,

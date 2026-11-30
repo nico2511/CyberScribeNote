@@ -188,6 +188,12 @@ body {
   box-shadow: var(--shadow);
 }
 
+.tiptap-editor .suggestion-range-highlight {
+  background: color-mix(in srgb, var(--accent-mint) 28%, transparent);
+  border-radius: 0.2rem;
+  box-decoration-break: clone;
+}
+
 .tiptap-editor .wikilink,
 span.wikilink {
   color: var(--accent-lavender);

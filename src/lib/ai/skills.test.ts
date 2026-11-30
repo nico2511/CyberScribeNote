@@ -27,6 +27,15 @@ services:
 
 const VALID_LLM_MODES = new Set(["transform", "derive", "format", "generate"]);
 
+describe("clarify / shorten applyMode", () => {
+  it("sont en remplacement, pas en append", () => {
+    const clarify = NOTE_SKILLS.find((s) => s.id === "clarify");
+    const shorten = NOTE_SKILLS.find((s) => s.id === "shorten");
+    expect(clarify?.applyMode).toBe("replace");
+    expect(shorten?.applyMode).toBe("replace");
+  });
+});
+
 describe("NOTE_SKILLS llmMode", () => {
   it("assigns a valid explicit mode to every catalog skill", () => {
     for (const skill of NOTE_SKILLS) {

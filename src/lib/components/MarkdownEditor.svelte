@@ -32,6 +32,7 @@
   import type { ParagraphSpan } from "$lib/note/paragraph";
   import { parseFrontmatterMeta, setFrontmatterTags, noteBody } from "$lib/note/frontmatter";
   import { ResizableImage } from "$lib/tiptap/resizableImage";
+  import { SuggestionHighlight } from "$lib/tiptap/suggestionHighlight";
   import { WikiLink } from "$lib/tiptap/wikiLink";
   import { resolveMediaUrl } from "$lib/vault/media";
   import { userPrompt } from "$lib/stores/userDialog";
@@ -107,7 +108,7 @@
     onCaretChange,
     onEditingIdle,
     onAutoTypoFix,
-    autoTypoFixEnabled = true,
+    autoTypoFixEnabled = false,
     highlightRange = null,
     editorCursor = null,
     onCursorRestored,
@@ -756,6 +757,7 @@
         WikiLink.configure({
           onOpen: (t) => onOpenWikilink?.(t),
         }),
+        SuggestionHighlight,
         Table.configure({ resizable: true }),
         TableRow,
         TableHeader,
@@ -834,7 +836,13 @@
       const from = mdOffsetToPos(md, range.start);
       const to = mdOffsetToPos(md, range.end);
       try {
-        editor.chain().focus().setTextSelection({ from, to }).run();
+        editor.commands.setSuggestionHighlight(from < to ? { from, to } : null);
+      } catch {
+        /* ignore */
+      }
+    } else {
+      try {
+        editor.commands.setSuggestionHighlight(null);
       } catch {
         /* ignore */
       }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildAiProposal } from "./buildProposal";
+import { NOTE_SKILLS } from "./skills";
 
 const DOCKER_NOTE = `# Stacks Docker
 
@@ -66,5 +67,14 @@ describe("buildAiProposal", () => {
 
   it("returns null when cleaned output is empty", () => {
     expect(buildAiProposal("reformulate", original, "   ")).toBeNull();
+  });
+});
+
+describe("skills clarify / shorten — mode d'application", () => {
+  it("utilise replace pour Clarifier et Raccourcir", () => {
+    const clarify = NOTE_SKILLS.find((s) => s.id === "clarify");
+    const shorten = NOTE_SKILLS.find((s) => s.id === "shorten");
+    expect(clarify?.applyMode).toBe("replace");
+    expect(shorten?.applyMode).toBe("replace");
   });
 });

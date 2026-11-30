@@ -126,7 +126,7 @@
   });
 
   let proactiveEnabled = $state(false);
-  let autoTypoFixEnabled = $state(true);
+  let autoTypoFixEnabled = $state(false);
   let autoSummarizeEnabled = $state(false);
   let customPromptFocused = $state(false);
   let editorCursor = $state<number | null>(null);

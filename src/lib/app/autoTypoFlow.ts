@@ -28,6 +28,10 @@ export type AutoTypoFlowDeps = {
 let busy = false;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
+function hasPendingManualAiSuggestions(): boolean {
+  return aiQueue.aiSuggestions.some((s) => s.source === "manual");
+}
+
 /** Garde-fous avant d'appliquer ou de proposer une correction IA asynchrone. */
 export function canApplyAutoTypoAiCorrection(
   epochAtStart: number,
@@ -56,6 +60,7 @@ async function tryAiAutoTypoFix(
   baseContent?: string,
 ): Promise<boolean> {
   if (!deps.enabled) return false;
+  if (hasPendingManualAiSuggestions()) return false;
 
   const body = baseContent ?? noteSession.content;
   const lineText = body.slice(span.start, span.end);
@@ -137,6 +142,7 @@ async function runAiTypoFixPass(deps: AutoTypoFlowDeps, baseContent?: string): P
 
 export async function runBatchAutoTypoFix(deps: AutoTypoFlowDeps): Promise<void> {
   if (!deps.enabled || !noteSession.selectedPath || busy) return;
+  if (hasPendingManualAiSuggestions()) return;
   if (voiceSession.status.recording || voiceSession.status.transcribing) return;
   busy = true;
 

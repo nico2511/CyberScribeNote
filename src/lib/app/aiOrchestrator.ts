@@ -30,7 +30,6 @@ import {
   titleIsSolid,
   titleStaysOnTopic,
   withProposedTitle,
-  wrapNamedSection,
   type SkillId,
 } from "$lib/ai/skills";
 import { hasMeaningfulDiff } from "$lib/ai/textDiff";
@@ -453,11 +452,35 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         deps.setStatus(`${skill.label} prêt — la sélection sera remplacée.`);
         return;
       }
-      cleaned = wrapNamedSection("Version claire", cleaned);
     }
 
     if (skill.id === "shorten") {
-      cleaned = wrapNamedSection("Version courte", cleaned);
+      const sel = deps.editorSelection;
+      const selText = sel?.text.trim() ?? "";
+      const shortSel = selText.length >= 8 && sel;
+      if (shortSel) {
+        const proposed = cleaned.trim();
+        if (!proposed || isEmptyLlmAppendix(proposed) || !isGroundedTransform(selText, proposed)) {
+          deps.setStatus(skill.emptyMessage);
+          return;
+        }
+        pushSuggestion({
+          action: "custom",
+          skillId: id,
+          label: skill.label,
+          scope: "sélection",
+          proposedText: proposed,
+          originalText: selText,
+          source: "manual",
+          notePath: pathAtStart,
+          applyMode: "replace",
+          reason: skill.hint,
+          selection: { start: sel.start, end: sel.end, text: sel.text },
+          ...ragSourcesExtra(),
+        });
+        deps.setStatus(`${skill.label} prêt — la sélection sera remplacée.`);
+        return;
+      }
     }
 
     if (skill.id === "template") {

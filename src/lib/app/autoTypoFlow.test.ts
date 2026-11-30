@@ -110,6 +110,23 @@ describe("runBatchAutoTypoFix — course asynchrone IA", () => {
     expect(aiQueue.aiSuggestions).toHaveLength(0);
   });
 
+  it("n'exécute pas la passe auto tant qu'une suggestion manuelle est en attente", async () => {
+    aiQueue.aiSuggestions = [
+      {
+        id: "manual-1",
+        action: "custom",
+        label: "Clarifier",
+        scope: "note",
+        proposedText: "x",
+        originalText: "y",
+        source: "manual",
+      },
+    ];
+    const deps = minimalDeps();
+    await runBatchAutoTypoFix(deps);
+    expect(ollamaCalled).not.toHaveBeenCalled();
+  });
+
   it("ne remplace pas la ligne si l'utilisateur l'a modifiée pendant Ollama", async () => {
     const deps = minimalDeps();
     const flow = runBatchAutoTypoFix(deps);
