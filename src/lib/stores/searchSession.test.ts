@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { resetInvokeImpl } from "$lib/tauri/api";
-import { runVaultSearch, searchSession } from "./searchSession.svelte";
+import { runVaultSearch, searchSession, toggleSearchMode } from "./searchSession.svelte";
 import { RECENT_NOTES_STORAGE_KEY } from "./recentNotes";
 
 describe("runVaultSearch", () => {
@@ -9,6 +9,9 @@ describe("runVaultSearch", () => {
     searchSession.results = [];
     searchSession.loading = false;
     searchSession.query = "";
+    searchSession.mode = "text";
+    searchSession.semanticReady = true;
+    searchSession.semanticHint = "";
     vi.useFakeTimers();
     vi.stubGlobal(
       "localStorage",
@@ -28,6 +31,14 @@ describe("runVaultSearch", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     resetInvokeImpl();
+  });
+
+  it("bascule le mode Texte / Sémantique", () => {
+    searchSession.mode = "text";
+    toggleSearchMode();
+    expect(searchSession.mode).toBe("semantic");
+    toggleSearchMode();
+    expect(searchSession.mode).toBe("text");
   });
 
   it("shows recent notes when query is empty", async () => {

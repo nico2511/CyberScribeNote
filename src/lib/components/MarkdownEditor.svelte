@@ -38,6 +38,13 @@
   import { WikiLink } from "$lib/tiptap/wikiLink";
   import { resolveMediaUrl } from "$lib/vault/media";
   import { userPrompt } from "$lib/stores/userDialog";
+  import {
+    detectWikilinkTrigger,
+    filterNoteTitlesForWikilink,
+    insertWikilinkCompletion,
+    wikilinkAtCursor,
+    wikilinkTargetExists,
+  } from "$lib/vault/wikilinkEditor";
 
   interface Props {
     content: string;
@@ -74,6 +81,8 @@
     editorCursor?: number | null;
     onCursorRestored?: () => void;
     onOpenWikilink?: (title: string) => void;
+    onCreateWikilink?: (title: string) => void;
+    vaultNoteTitles?: string[];
     insertImageMarkdown?: string | null;
     onImageMarkdownConsumed?: () => void;
     /** Texte de dictée à insérer au caret TipTap courant (évite les offsets markdown décalés). */
@@ -120,6 +129,8 @@
     editorCursor = null,
     onCursorRestored,
     onOpenWikilink,
+    onCreateWikilink,
+    vaultNoteTitles = [],
     insertImageMarkdown = null,
     onImageMarkdownConsumed,
     dictationInsert = null,
@@ -147,6 +158,12 @@
   let bubbleVisible = $state(false);
   let bubbleX = $state(0);
   let bubbleY = $state(0);
+  let wikiMenuOpen = $state(false);
+  let wikiMenuItems = $state<string[]>([]);
+  let wikiMenuIndex = $state(0);
+  let wikiMenuX = $state(0);
+  let wikiMenuY = $state(0);
+  let wikiTrigger = $state<{ openBracketPos: number; filter: string } | null>(null);
 
   function fullMarkdownFromEditor(): string {
     if (!editor) return content;
@@ -488,13 +505,90 @@
     onSelectionChange?.(null);
   }
 
+  function refreshWikilinkSuggestMenu() {
+    if (!editor) return;
+    const cursor = cursorMdOffset();
+    const md = fullMarkdownFromEditor();
+    const trig = detectWikilinkTrigger(md, cursor);
+    if (!trig || !vaultNoteTitles.length) {
+      wikiMenuOpen = false;
+      wikiTrigger = null;
+      return;
+    }
+    wikiTrigger = trig;
+    wikiMenuItems = filterNoteTitlesForWikilink(vaultNoteTitles, trig.filter);
+    wikiMenuOpen = wikiMenuItems.length > 0;
+    wikiMenuIndex = 0;
+    const coords = editor.view.coordsAtPos(editor.state.selection.from);
+    wikiMenuX = coords.left;
+    wikiMenuY = coords.bottom + 6;
+  }
+
+  function applyWikilinkPick(title: string) {
+    if (!editor || !wikiTrigger) return;
+    const md = fullMarkdownFromEditor();
+    const cursor = cursorMdOffset();
+    const { next, cursor: newCursor } = insertWikilinkCompletion(
+      md,
+      wikiTrigger.openBracketPos,
+      cursor,
+      title,
+    );
+    setEditorFromMarkdown(next, newCursor);
+    wikiMenuOpen = false;
+    wikiTrigger = null;
+    emitChange();
+  }
+
+  function handleWikiMenuKeydown(e: KeyboardEvent) {
+    if (!wikiMenuOpen) return false;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      wikiMenuIndex = (wikiMenuIndex + 1) % wikiMenuItems.length;
+      return true;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      wikiMenuIndex = (wikiMenuIndex - 1 + wikiMenuItems.length) % wikiMenuItems.length;
+      return true;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      wikiMenuOpen = false;
+      return true;
+    }
+    if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      const pick = wikiMenuItems[wikiMenuIndex];
+      if (pick) applyWikilinkPick(pick);
+      return true;
+    }
+    return false;
+  }
+
   function handleWindowClick(e: MouseEvent) {
     const target = e.target as HTMLElement;
     if (target.closest?.(".wikilink")) {
       const title = target.closest(".wikilink")?.getAttribute("data-wikilink");
       if (title) {
         e.preventDefault();
-        onOpenWikilink?.(title);
+        const useCreate = e.ctrlKey || e.metaKey;
+        if (useCreate && !wikilinkTargetExists(title, vaultNoteTitles)) {
+          onCreateWikilink?.(title);
+        } else {
+          onOpenWikilink?.(title);
+        }
+        return;
+      }
+    }
+    const md = fullMarkdownFromEditor();
+    const hit = wikilinkAtCursor(md, cursorMdOffset());
+    if (hit && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      if (!wikilinkTargetExists(hit.title, vaultNoteTitles)) {
+        onCreateWikilink?.(hit.title);
+      } else {
+        onOpenWikilink?.(hit.title);
       }
     }
   }
@@ -848,6 +942,7 @@
           class: "tiptap-editor prose-note focus:outline-none",
         },
         handleDOMEvents: {
+          keydown: (_view, event) => (handleWikiMenuKeydown(event as KeyboardEvent) ? true : false),
           contextmenu: (_view, event) => {
             openEditorContextMenu(event as MouseEvent);
             return true;
@@ -867,8 +962,14 @@
           },
         },
       },
-      onUpdate: () => emitChange(),
-      onSelectionUpdate: () => readSelectionFromEditor(),
+      onUpdate: () => {
+        emitChange();
+        refreshWikilinkSuggestMenu();
+      },
+      onSelectionUpdate: () => {
+        readSelectionFromEditor();
+        refreshWikilinkSuggestMenu();
+      },
     });
 
     lastEmitted = content;
@@ -1000,6 +1101,32 @@
   >
     <div class="composer-reading-column flex w-full justify-center px-4 py-4 sm:px-8">
       <div bind:this={editorHost} class="tiptap-host w-full"></div>
+      {#if wikiMenuOpen}
+        <div
+          class="fixed z-[60] max-h-48 min-w-[10rem] max-w-xs overflow-y-auto rounded-xl border border-border bg-surface py-1 shadow-lg"
+          style:left="{wikiMenuX}px"
+          style:top="{wikiMenuY}px"
+          role="listbox"
+          aria-label="Compléter le wikilien"
+        >
+          {#each wikiMenuItems as item, idx (item)}
+            <button
+              type="button"
+              role="option"
+              aria-selected={idx === wikiMenuIndex}
+              class="block w-full px-3 py-1.5 text-left text-[11px] {idx === wikiMenuIndex
+                ? 'bg-accent-blue/20 text-text'
+                : 'text-text hover:bg-surface-muted'}"
+              onmousedown={(e) => {
+                e.preventDefault();
+                applyWikilinkPick(item);
+              }}
+            >
+              [[{item}]]
+            </button>
+          {/each}
+        </div>
+      {/if}
       <EditorBubbleMenu
         visible={bubbleVisible && !editorMenuOpen && !scribePaletteOpen}
         x={bubbleX}

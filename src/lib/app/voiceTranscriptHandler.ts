@@ -6,7 +6,7 @@ import { noteBody } from "$lib/note/frontmatter";
 import { notify } from "$lib/stores/notifications";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 import { voiceSession } from "$lib/stores/voiceSession.svelte";
-import type { AiActionRequest } from "$lib/voice/commands";
+import type { AiActionRequest, TextSelection } from "$lib/voice/commands";
 import type { SkillId } from "$lib/ai/skills";
 
 export type VoiceTranscriptDeps = {
@@ -24,6 +24,7 @@ export type VoiceTranscriptDeps = {
   handleAiAction: (request: AiActionRequest) => Promise<void>;
   handleSkill: (id: SkillId) => Promise<void>;
   handleSkillPlan: (ids: SkillId[]) => Promise<void>;
+  getEditorSelection: () => TextSelection | null;
 };
 
 export async function processVoiceTranscript(
@@ -104,9 +105,11 @@ export async function processVoiceTranscript(
       message: `Commande « ${phrase} » reconnue — traitement…`,
       key: "voice-cmd",
     });
+    const selection = deps.getEditorSelection();
     await deps.handleAiAction({
       action: parsed.action,
       translateTo: parsed.translateTo,
+      selection: selection?.text?.trim() ? selection : undefined,
     });
     return;
   }

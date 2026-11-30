@@ -14,7 +14,12 @@
     renameVaultPath,
     moveVaultPath,
   } from "$lib/app/vaultUiActions";
-  import { exportCurrentNote, importDocumentsAsNotes, importTextFilesAsNotes } from "$lib/app/noteImportExport";
+  import {
+    exportCurrentNote,
+    importDocumentsAsNotes,
+    importTextFilesAsNotes,
+    notifyImportedNoteQuickActions,
+  } from "$lib/app/noteImportExport";
   import { openNoteByWikilinkQuery } from "$lib/app/openWikilinkNote";
   import {
     importImagesFromPaths,
@@ -23,6 +28,7 @@
   } from "$lib/app/noteImageActions";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import MarkdownEditor from "$lib/components/MarkdownEditor.svelte";
+  import AiCompanionPanel from "$lib/components/AiCompanionPanel.svelte";
   import AppTopBar from "$lib/components/app/AppTopBar.svelte";
   import AppNoteEmptyState from "$lib/components/app/AppNoteEmptyState.svelte";
   import AppPageOverlays from "$lib/components/app/AppPageOverlays.svelte";
@@ -37,7 +43,10 @@
     saveAutoSummarizeEnabled,
     loadCompanionOpen,
     saveCompanionOpen,
+    loadCompanionAnchoredWidth,
+    saveCompanionAnchoredWidth,
   } from "$lib/stores/companion";
+  import { aiSessionHistoryState, recordAiHistory } from "$lib/stores/aiSessionHistory.svelte";
   import { type AiActionRequest, type TextSelection } from "$lib/voice/commands";
   import { type SkillId } from "$lib/ai/skills";
   import { routeSkillsFromIntent, type SkillRouteInput } from "$lib/ai/skillRouter";
@@ -58,6 +67,7 @@
     openSearchPanel,
     closeSearchPanel,
     runVaultSearch,
+    toggleSearchMode,
   } from "$lib/stores/searchSession.svelte";
   import {
     scribePaletteSession,
@@ -76,7 +86,7 @@
   } from "$lib/app/proactiveScan";
   import { maybeAutoSummarize } from "$lib/app/autoSummarize";
   import { createAutoTypoNotice, runBatchAutoTypoFix } from "$lib/app/autoTypoFlow";
-  import { parseNoteContext, setNoteContext } from "$lib/note/frontmatter";
+  import { parseNoteContext, setNoteContext, noteBody } from "$lib/note/frontmatter";
   import { dismissToast, notify } from "$lib/stores/notifications";
   import {
     noteSession,
@@ -117,7 +127,11 @@
     activeOllamaModel,
     activeChatModelMissing,
   } from "$lib/stores/ollamaSession.svelte";
-  import { vaultStore, refreshVault } from "$lib/stores/vaultStore.svelte";
+  import { vaultStore, refreshVault, createNote as createVaultNotePath } from "$lib/stores/vaultStore.svelte";
+  import { invoke } from "$lib/tauri/api";
+  import { flattenNotes, noteStem } from "$lib/vault/wikilinks";
+  import { computeBacklinks, type BacklinkHit } from "$lib/vault/backlinks";
+  import type { RagHit, SearchResult } from "$lib/types";
   import {
     runAiAction,
     runSkill,
@@ -136,6 +150,10 @@
   let setupOpen = $state(false);
   let startupReady = $state(false);
   let companionPersistReady = $state(false);
+  let companionWidth = $state(loadCompanionAnchoredWidth());
+  let companionNearby = $state<SearchResult[]>([]);
+  let companionBacklinks = $state<BacklinkHit[]>([]);
+  let companionContextLoading = $state(false);
   let historyOpen = $state(false);
   $effect(() => {
     noteSession.selectedPath;
@@ -335,6 +353,7 @@
       handleAiAction,
       handleSkill,
       handleSkillPlan,
+      getEditorSelection: () => editorSelection,
     };
   }
 
@@ -350,7 +369,58 @@
       },
       openNote: loadNote,
       openSettings,
+      vaultEntries: vaultStore.entries,
+      onImportedNoteActions: handleImportedNoteActions,
     };
+  }
+
+  function handleImportedNoteActions(relativePath: string) {
+    notifyImportedNoteQuickActions(relativePath, {
+      summarize: () => void handleAiAction({ action: "summarize" }),
+      keypoints: () => void handleSkill("keypoints"),
+      extractTasks: () => void handleSkill("actions"),
+    });
+  }
+
+  async function refreshCompanionContext() {
+    if (!noteSession.selectedPath) return;
+    companionContextLoading = true;
+    const path = noteSession.selectedPath;
+    const stem = noteStem(path);
+    const body = noteBody(noteSession.content).trim();
+    try {
+      if (body.length >= 12) {
+        const hits = await invoke<RagHit[]>("rag_query", {
+          query: body.slice(0, 900),
+          topK: 8,
+          excludePath: path,
+        });
+        companionNearby = hits.map((h) => ({
+          path: h.path,
+          title: h.title?.trim() || noteStem(h.path),
+          snippet: h.text.trim().slice(0, 120) || "Extrait proche",
+        }));
+      } else {
+        companionNearby = [];
+      }
+      const searchHits = await invoke<SearchResult[]>("search_vault", { query: `[[${stem}]]` });
+      const contents = new Map<string, string>([[path, noteSession.content]]);
+      for (const hit of searchHits) {
+        if (hit.path === path) continue;
+        try {
+          const raw = await invoke<string>("read_note", { relativePath: hit.path });
+          contents.set(hit.path, raw);
+        } catch {
+          /* ignore */
+        }
+      }
+      companionBacklinks = computeBacklinks(stem, vaultStore.entries, contents, path);
+    } catch {
+      companionNearby = [];
+      companionBacklinks = [];
+    } finally {
+      companionContextLoading = false;
+    }
   }
 
   function noteImageDeps() {
@@ -375,8 +445,26 @@
     });
   }
 
-  function handleOpenWikilink(title: string) {
-    void openNoteByQuery(title);
+  async function createNoteForWikilink(parentPath: string, title: string) {
+    try {
+      return await createVaultNotePath(parentPath, title);
+    } catch (e) {
+      setStatus(String(e));
+      return null;
+    }
+  }
+
+  function handleOpenWikilink(title: string, offerCreate = false) {
+    void openNoteByWikilinkQuery(
+      title,
+      {
+        entries: vaultStore.entries,
+        setStatus,
+        openNote: loadNote,
+        createNote: createNoteForWikilink,
+      },
+      { offerCreate },
+    );
   }
 
   async function ensureOllamaRunning(silent = false) {
@@ -445,6 +533,7 @@
         buddySession.hasRelated = false;
         refreshBuddyTip();
         void repairCurrentNoteWikilinks();
+        void refreshCompanionContext();
       },
     });
   }
@@ -545,6 +634,8 @@
     });
   }
 
+  let vaultNoteTitles = $derived(flattenNotes(vaultStore.entries).map((e) => noteStem(e.path)));
+
   let skillRouteContext = $derived<Omit<SkillRouteInput, "text">>({
     noteExcerpt: noteSession.content.slice(0, 1200),
     hasSelection: !!editorSelection?.text,
@@ -632,6 +723,7 @@
   }
 
   function applySuggestion(id: string, destination?: ApplyDestination) {
+    const row = suggestionsForActiveNote(noteSession.selectedPath).find((s) => s.id === id);
     applyAiSuggestion(
       {
         onContentChange: handleContentChange,
@@ -654,10 +746,49 @@
       id,
       destination,
     );
+    if (row) {
+      recordAiHistory("applied", {
+        targetLabel: row.label,
+        notePath: noteSession.selectedPath,
+        preview: row.proposedText || row.originalText,
+        fullText: row.proposedText,
+      });
+    }
+  }
+
+  function dismissSuggestionWithHistory(id: string) {
+    const row = suggestionsForActiveNote(noteSession.selectedPath).find((s) => s.id === id);
+    dismissSuggestion(id);
+    if (row) {
+      recordAiHistory("dismissed", {
+        targetLabel: row.label,
+        notePath: noteSession.selectedPath,
+        preview: row.proposedText || row.originalText,
+        fullText: row.proposedText,
+      });
+    }
   }
 
   async function handleSuggestionAdjust(id: string, instruction: string) {
+    const row = suggestionsForActiveNote(noteSession.selectedPath).find((s) => s.id === id);
     await runSuggestionAdjustment(aiDeps(), id, instruction);
+    if (row) {
+      recordAiHistory("adjusted", {
+        targetLabel: row.label,
+        notePath: noteSession.selectedPath,
+        preview: instruction,
+        fullText: row.proposedText,
+      });
+    }
+  }
+
+  async function copyHistoryText(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus("Texte copié.");
+    } catch {
+      setStatus("Copie impossible.");
+    }
   }
 
   async function handleEditingIdle(span: ParagraphSpan) {
@@ -902,6 +1033,8 @@
     {/if}
 
     {#if noteSession.selectedPath}
+      <div class="flex min-h-0 min-w-0 flex-1 gap-2">
+      <div class="min-h-0 min-w-0 flex-1">
       <MarkdownEditor
         content={noteSession.content}
         {title}
@@ -946,7 +1079,9 @@
         highlightRange={editorHighlight}
         {editorCursor}
         onCursorRestored={() => (editorCursor = null)}
-        onOpenWikilink={handleOpenWikilink}
+        onOpenWikilink={(t) => handleOpenWikilink(t, false)}
+        onCreateWikilink={(t) => handleOpenWikilink(t, true)}
+        vaultNoteTitles={vaultNoteTitles}
         insertImageMarkdown={pendingImageMarkdown}
         onImageMarkdownConsumed={() => (pendingImageMarkdown = null)}
         dictationInsert={voiceSession.pendingDictation}
@@ -957,6 +1092,57 @@
         onOpenScribePalette={() => openScribePaletteFromPage()}
         onSkill={(id) => void handleSkill(id)}
       />
+      </div>
+      {#if aiQueue.companionOpen && !focusMode}
+        <AiCompanionPanel
+          open={true}
+          anchored={true}
+          panelWidthPx={companionWidth}
+          onPanelWidthChange={(w) => {
+            companionWidth = w;
+            saveCompanionAnchoredWidth(w);
+          }}
+          voiceStatus={voiceSession.status}
+          onToggleRecord={handleVoiceToggle}
+          {noteContext}
+          notePath={noteSession.selectedPath}
+          suggestions={suggestionsForActiveNote(noteSession.selectedPath)}
+          aiLoading={aiQueue.aiLoading}
+          proactiveLoading={aiQueue.proactiveLoading}
+          {proactiveStatus}
+          customTargetLabel={customPromptTargetLabel}
+          onContextChange={handleNoteContextChange}
+          onCustomPrompt={handleCustomPrompt}
+          onSkill={handleSkill}
+          {skillRouteContext}
+          onSkillPlan={(ids) => void handleSkillPlan(ids)}
+          ollamaAvailable={ollamaSession.status.available}
+          onApply={applySuggestion}
+          onAdjust={handleSuggestionAdjust}
+          onDismiss={dismissSuggestionWithHistory}
+          onDismissAll={() => dismissAllSuggestionsForNote(noteSession.selectedPath)}
+          companionIssues={aiQueue.companionIssues.filter(
+            (i) => !i.notePath || i.notePath === noteSession.selectedPath,
+          )}
+          onDismissIssue={dismissCompanionIssue}
+          onRetryIssue={handleCompanionIssueRetry}
+          onOpenRagSource={handleOpenRagSource}
+          onClose={() => setCompanionOpen(false)}
+          onCustomPromptFocusChange={(focused) => (customPromptFocused = focused)}
+          dictationToPrompt={voiceSession.pendingPromptDictation}
+          onDictationToPromptConsumed={() => (voiceSession.pendingPromptDictation = null)}
+          onOpenScribePalette={() => openScribePaletteFromPage()}
+          nearbyNotes={companionNearby}
+          nearbyLoading={companionContextLoading}
+          backlinks={companionBacklinks}
+          contextLoading={companionContextLoading}
+          onRefreshContext={() => void refreshCompanionContext()}
+          onOpenNotePath={(path) => void loadNote(path)}
+          historyEntries={aiSessionHistoryState.entries}
+          onCopyHistoryText={(text) => void copyHistoryText(text)}
+        />
+      {/if}
+      </div>
     {:else}
       <AppNoteEmptyState
         ollamaAvailable={ollamaSession.status.available}
@@ -972,9 +1158,13 @@
   searchQuery={searchSession.query}
   searchResults={searchSession.results}
   searchLoading={searchSession.loading}
+  searchMode={searchSession.mode}
+  searchSemanticReady={searchSession.semanticReady}
+  searchSemanticHint={searchSession.semanticHint}
   onSearchQuery={runVaultSearch}
   onSearchSelect={selectFromSearch}
   onSearchClose={closeSearchPanel}
+  onSearchToggleMode={toggleSearchMode}
   {settingsOpen}
   vaultPath={vaultStore.vaultPath}
   onSettingsClose={closeSettings}
@@ -1015,7 +1205,7 @@
   onSkillPlan={(ids) => void handleSkillPlan(ids)}
   onApplySuggestion={applySuggestion}
   onSuggestionAdjust={handleSuggestionAdjust}
-  onDismissSuggestion={dismissSuggestion}
+  onDismissSuggestion={dismissSuggestionWithHistory}
   onDismissAllSuggestions={() => dismissAllSuggestionsForNote(noteSession.selectedPath)}
   companionIssues={aiQueue.companionIssues.filter(
     (i) => !i.notePath || i.notePath === noteSession.selectedPath,

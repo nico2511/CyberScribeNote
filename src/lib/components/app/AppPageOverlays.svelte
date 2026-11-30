@@ -2,7 +2,6 @@
   import SearchPanel from "$lib/components/SearchPanel.svelte";
   import SettingsPanel from "$lib/components/SettingsPanel.svelte";
   import VoiceOverlay from "$lib/components/VoiceOverlay.svelte";
-  import AiCompanionPanel from "$lib/components/AiCompanionPanel.svelte";
   import ScribeBuddy from "$lib/components/ScribeBuddy.svelte";
   import ScribePalette from "$lib/components/ScribePalette.svelte";
   import WelcomeSplash from "$lib/components/WelcomeSplash.svelte";
@@ -26,7 +25,11 @@
     searchQuery: string;
     searchResults: SearchHit[];
     searchLoading: boolean;
+    searchMode?: "text" | "semantic";
+    searchSemanticReady?: boolean;
+    searchSemanticHint?: string;
     onSearchQuery: (q: string) => void;
+    onSearchToggleMode?: () => void;
     onSearchSelect: (path: string) => void;
     onSearchClose: () => void;
     settingsOpen: boolean;
@@ -104,7 +107,11 @@
     searchQuery,
     searchResults,
     searchLoading,
+    searchMode = "text",
+    searchSemanticReady = true,
+    searchSemanticHint = "",
     onSearchQuery,
+    onSearchToggleMode,
     onSearchSelect,
     onSearchClose,
     settingsOpen,
@@ -183,9 +190,13 @@
   query={searchQuery}
   results={searchResults}
   loading={searchLoading}
+  mode={searchMode}
+  semanticReady={searchSemanticReady}
+  semanticHint={searchSemanticHint}
   onQueryChange={onSearchQuery}
   onSelect={onSearchSelect}
   onClose={onSearchClose}
+  onToggleMode={onSearchToggleMode}
 />
 
 <SettingsPanel
@@ -211,37 +222,6 @@
   hotkey={voiceStatus.hotkey}
 />
 
-<AiCompanionPanel
-  open={companionOpen && noteSelected && !focusMode}
-  {voiceStatus}
-  onToggleRecord={onVoiceToggle}
-  {noteContext}
-  {notePath}
-  {suggestions}
-  {aiLoading}
-  {proactiveLoading}
-  {proactiveStatus}
-  {customTargetLabel}
-  {onContextChange}
-  {onCustomPrompt}
-  {onSkill}
-  {skillRouteContext}
-  {onSkillPlan}
-  {ollamaAvailable}
-  onApply={onApplySuggestion}
-  onAdjust={onSuggestionAdjust}
-  onDismiss={onDismissSuggestion}
-  onDismissAll={onDismissAllSuggestions}
-  {companionIssues}
-  onDismissIssue={onDismissCompanionIssue}
-  onRetryIssue={onRetryCompanionIssue}
-  {onOpenRagSource}
-  onClose={onCompanionClose}
-  {onCustomPromptFocusChange}
-  {dictationToPrompt}
-  {onDictationToPromptConsumed}
-  onOpenScribePalette={onOpenScribePalette}
-/>
 
 <ScribePalette
   open={scribePaletteOpen}

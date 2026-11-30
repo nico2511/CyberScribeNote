@@ -7,7 +7,12 @@ const AUTO_SUMMARY_KEY = "csn-companion-auto-summary";
 const BUDDY_KEY = "csn-companion-buddy";
 const PANEL_POS_KEY = "csn-companion-panel-pos";
 const PANEL_SIZE_KEY = "csn-companion-panel-size";
+const ANCHORED_WIDTH_KEY = "csn-companion-anchored-width";
 const CUSTOM_PROMPT_KEY = "csn-companion-custom-prompt";
+
+export const COMPANION_ANCHORED_WIDTH_MIN = 300;
+export const COMPANION_ANCHORED_WIDTH_MAX = 540;
+export const COMPANION_ANCHORED_WIDTH_DEFAULT = 380;
 
 export type CompanionPanelSize = "s" | "m" | "l";
 
@@ -150,4 +155,26 @@ export function defaultCompanionPanelPos(size: CompanionPanelSize = "m"): Compan
     x: Math.max(8, window.innerWidth - width - 16),
     y: Math.max(8, window.innerHeight - 420),
   };
+}
+
+export function loadCompanionAnchoredWidth(): number {
+  if (typeof window === "undefined") return COMPANION_ANCHORED_WIDTH_DEFAULT;
+  const raw = Number(localStorage.getItem(ANCHORED_WIDTH_KEY));
+  if (!Number.isFinite(raw)) return COMPANION_ANCHORED_WIDTH_DEFAULT;
+  return Math.min(COMPANION_ANCHORED_WIDTH_MAX, Math.max(COMPANION_ANCHORED_WIDTH_MIN, Math.round(raw)));
+}
+
+export function saveCompanionAnchoredWidth(width: number) {
+  const clamped = Math.min(
+    COMPANION_ANCHORED_WIDTH_MAX,
+    Math.max(COMPANION_ANCHORED_WIDTH_MIN, Math.round(width)),
+  );
+  localStorage.setItem(ANCHORED_WIDTH_KEY, String(clamped));
+}
+
+export function clampCompanionAnchoredWidth(width: number): number {
+  return Math.min(
+    COMPANION_ANCHORED_WIDTH_MAX,
+    Math.max(COMPANION_ANCHORED_WIDTH_MIN, Math.round(width)),
+  );
 }
