@@ -12,12 +12,28 @@
     query: string;
     results: SearchResult[];
     loading: boolean;
+    mode?: "text" | "semantic";
+    semanticReady?: boolean;
+    semanticHint?: string;
     onQueryChange: (q: string) => void;
     onSelect: (path: string) => void;
     onClose: () => void;
+    onToggleMode?: () => void;
   }
 
-  let { open, query, results, loading, onQueryChange, onSelect, onClose }: Props = $props();
+  let {
+    open,
+    query,
+    results,
+    loading,
+    mode = "text",
+    semanticReady = true,
+    semanticHint = "",
+    onQueryChange,
+    onSelect,
+    onClose,
+    onToggleMode,
+  }: Props = $props();
 
   let inputEl = $state<HTMLInputElement | null>(null);
   let listEl = $state<HTMLUListElement | null>(null);
@@ -98,6 +114,33 @@
       tabindex="-1"
     >
       <div class="flex items-center gap-3 border-b border-border px-4 py-3">
+        <div
+          class="flex shrink-0 rounded-lg border border-border bg-surface-muted p-0.5"
+          role="group"
+          aria-label="Mode de recherche"
+        >
+          <button
+            type="button"
+            class="rounded-md px-2 py-0.5 text-[11px] font-semibold transition {mode === 'text'
+              ? 'bg-surface text-text'
+              : 'text-text-muted hover:text-text'}"
+            aria-pressed={mode === "text"}
+            onclick={() => mode !== "text" && onToggleMode?.()}
+          >
+            Texte
+          </button>
+          <button
+            type="button"
+            class="rounded-md px-2 py-0.5 text-[11px] font-semibold transition {mode === 'semantic'
+              ? 'bg-surface text-text'
+              : 'text-text-muted hover:text-text'}"
+            aria-pressed={mode === "semantic"}
+            title={semanticReady ? "Recherche sémantique RAG locale" : semanticHint || "RAG indisponible"}
+            onclick={() => mode !== "semantic" && onToggleMode?.()}
+          >
+            Sémantique
+          </button>
+        </div>
         <PixelIcon name="search" size={16} class="text-accent-blue" />
         <input
           bind:this={inputEl}
@@ -114,7 +157,9 @@
         {#if loading}
           <p class="px-4 py-6 text-center text-sm text-text-muted">Recherche…</p>
         {:else if trimmedQuery && results.length === 0}
-          <p class="px-4 py-6 text-center text-sm text-text-muted">Aucun résultat</p>
+          <p class="px-4 py-6 text-center text-sm text-text-muted">
+            {mode === "semantic" && semanticHint ? semanticHint : "Aucun résultat"}
+          </p>
         {:else if results.length > 0}
           {#if showRecents}
             <p class="border-b border-border/60 px-4 py-2 text-[10px] font-semibold uppercase tracking-wide text-text-muted">

@@ -4,13 +4,29 @@ import { notify } from "$lib/stores/notifications";
 import { userConfirm } from "$lib/stores/userDialog";
 import { refreshVault } from "$lib/stores/vaultStore.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
-import type { ImportDocumentsResult, MarkitdownStatus } from "$lib/types";
+import { userPrompt } from "$lib/stores/userDialog";
+import type { ImportDocumentsResult, MarkitdownStatus, VaultEntry } from "$lib/types";
+import {
+  formatImportFolderHint,
+  listVaultFolderPaths,
+  validateImportParentPath,
+} from "$lib/app/importDestination";
 
 export type NoteIoDeps = {
   setStatus: (msg: string) => void;
   openNote: (path: string) => Promise<void>;
   openSettings?: () => void;
+  vaultEntries?: VaultEntry[];
+  onImportedNoteActions?: (relativePath: string) => void;
 };
+
+export async function pickImportParentPath(entries: VaultEntry[]): Promise<string | null> {
+  const folders = listVaultFolderPaths(entries);
+  const hint = formatImportFolderHint(folders);
+  const raw = await userPrompt(`${hint}\n\nDossier de destination :`, "");
+  if (raw === null) return null;
+  return validateImportParentPath(raw, folders);
+}
 
 export async function exportCurrentNote(deps: NoteIoDeps): Promise<void> {
   if (!noteSession.selectedPath) return;
@@ -37,10 +53,12 @@ export async function importTextFilesAsNotes(deps: NoteIoDeps): Promise<void> {
   if (!picked) return;
   const paths = Array.isArray(picked) ? picked : [picked];
   if (!(await userConfirm(IMPORT_CONFIRM))) return;
+  const parentPath = deps.vaultEntries?.length ? await pickImportParentPath(deps.vaultEntries) : "";
+  if (parentPath === null) return;
   try {
     const created = await invoke<string[]>("import_text_files", {
       paths,
-      parentPath: "",
+      parentPath: parentPath ?? "",
     });
     await refreshVault();
     const msg =
@@ -49,7 +67,10 @@ export async function importTextFilesAsNotes(deps: NoteIoDeps): Promise<void> {
         : `${created.length} notes importées en .md`;
     deps.setStatus(msg);
     notify({ kind: "success", title: "Import TXT → MD", message: msg, key: "import-txt" });
-    if (created[0]) await deps.openNote(created[0]);
+    if (created[0]) {
+      await deps.openNote(created[0]);
+      deps.onImportedNoteActions?.(created[0]);
+    }
   } catch (e) {
     deps.setStatus(String(e));
     notify({ kind: "error", title: "Import", message: String(e), key: "import-txt" });
@@ -117,12 +138,14 @@ export async function importDocumentsAsNotes(deps: NoteIoDeps): Promise<void> {
   if (!picked) return;
   const paths = Array.isArray(picked) ? picked : [picked];
   if (!(await userConfirm(DOC_IMPORT_CONFIRM))) return;
+  const parentPath = deps.vaultEntries?.length ? await pickImportParentPath(deps.vaultEntries) : "";
+  if (parentPath === null) return;
 
   deps.setStatus(`Conversion MarkItDown (${paths.length} fichier${paths.length > 1 ? "s" : ""})…`);
   try {
     const result = await invoke<ImportDocumentsResult>("import_documents", {
       paths,
-      parentPath: "",
+      parentPath: parentPath ?? "",
     });
     const created = result.created;
     await refreshVault();
@@ -141,9 +164,32 @@ export async function importDocumentsAsNotes(deps: NoteIoDeps): Promise<void> {
       message: msg,
       key: "import-doc",
     });
-    if (created[0]) await deps.openNote(created[0]);
+    if (created[0]) {
+      await deps.openNote(created[0]);
+      deps.onImportedNoteActions?.(created[0]);
+    }
   } catch (e) {
     deps.setStatus(String(e));
     notify({ kind: "error", title: "Import documents", message: String(e), key: "import-doc" });
   }
+}
+
+/** Notification post-import avec actions Scribe courantes. */
+export function notifyImportedNoteQuickActions(
+  relativePath: string,
+  actions: { summarize: () => void; keypoints: () => void; extractTasks: () => void },
+) {
+  const label = relativePath.split("/").pop()?.replace(/\.md$/i, "") ?? relativePath;
+  notify({
+    kind: "success",
+    title: "Import terminé",
+    message: `Tu peux enchaîner sur « ${label} » en un clic.`,
+    key: `import-followup-${relativePath}`,
+    durationMs: 0,
+    actions: [
+      { label: "Résumer", onClick: actions.summarize },
+      { label: "Points clés", onClick: actions.keypoints },
+      { label: "Extraire les tâches", onClick: actions.extractTasks },
+    ],
+  });
 }

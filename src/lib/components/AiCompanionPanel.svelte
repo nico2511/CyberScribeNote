@@ -17,6 +17,9 @@
     COMPANION_SIZE_PRESETS,
     companionPanelWidth,
     companionPanelMaxHeight,
+    clampCompanionAnchoredWidth,
+    COMPANION_ANCHORED_WIDTH_MIN,
+    COMPANION_ANCHORED_WIDTH_MAX,
     loadCustomPrompt,
     saveCustomPrompt,
     loadCompanionSkillsOpen,
@@ -27,6 +30,9 @@
     type CompanionPanelPos,
     type CompanionPanelSize,
   } from "$lib/stores/companion";
+  import type { SearchResult } from "$lib/types";
+  import type { BacklinkHit } from "$lib/vault/backlinks";
+  import type { AiSessionHistoryEntry } from "$lib/stores/aiSessionHistory";
   import { aiQueue } from "$lib/stores/aiQueue.svelte";
   import { cancelOllamaStream } from "$lib/app/ollamaStream";
   import type { ApplyDestination } from "$lib/ai/proposalDestinations";
@@ -68,6 +74,18 @@
     dictationToPrompt?: { text: string; id: number } | null;
     onDictationToPromptConsumed?: () => void;
     onOpenScribePalette?: () => void;
+    /** Panneau ancré dans la mise en page (remplace l'overlay flottant). */
+    anchored?: boolean;
+    panelWidthPx?: number;
+    onPanelWidthChange?: (width: number) => void;
+    nearbyNotes?: SearchResult[];
+    nearbyLoading?: boolean;
+    backlinks?: BacklinkHit[];
+    contextLoading?: boolean;
+    onRefreshContext?: () => void;
+    onOpenNotePath?: (path: string) => void;
+    historyEntries?: AiSessionHistoryEntry[];
+    onCopyHistoryText?: (text: string) => void;
   }
 
   let {
@@ -100,7 +118,22 @@
     dictationToPrompt = null,
     onDictationToPromptConsumed,
     onOpenScribePalette,
+    anchored = true,
+    panelWidthPx = 380,
+    onPanelWidthChange,
+    nearbyNotes = [],
+    nearbyLoading = false,
+    backlinks = [],
+    contextLoading = false,
+    onRefreshContext,
+    onOpenNotePath,
+    historyEntries = [],
+    onCopyHistoryText,
   }: Props = $props();
+
+  type CompanionTab = "proposals" | "context" | "history";
+  let activeTab = $state<CompanionTab>("proposals");
+  let resizing = $state(false);
 
   let contextExpanded = $state(false);
   let skillsOpen = $state(false);
@@ -121,6 +154,16 @@
   let applyMenuSuggestionId = $state<string | null>(null);
 
   const voiceCategories = ["dictée", "ia", "navigation"] as const;
+
+  const pendingCount = $derived(suggestions.length + companionIssues.length);
+
+  const latestRagRefs = $derived.by(() => {
+    for (const s of suggestions) {
+      const refs = ragRefsForSuggestion(s);
+      if (refs.length) return refs;
+    }
+    return [];
+  });
 
   const routedPlan = $derived.by(() => {
     const text = customPrompt.trim();
@@ -213,7 +256,28 @@
   }
 
   function panelWidth() {
+    if (anchored) return clampCompanionAnchoredWidth(panelWidthPx);
     return companionPanelWidth(panelSize);
+  }
+
+  function onResizePointerDown(e: PointerEvent) {
+    if (!anchored) return;
+    e.preventDefault();
+    resizing = true;
+    const startX = e.clientX;
+    const startW = panelWidth();
+  const onMove = (ev: PointerEvent) => {
+    if (!resizing) return;
+    const delta = startX - ev.clientX;
+    onPanelWidthChange?.(clampCompanionAnchoredWidth(startW + delta));
+  };
+    const onUp = () => {
+      resizing = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
   }
 
   function panelMaxH() {
@@ -350,25 +414,39 @@
 {#if open}
   <div
     bind:this={panelRef}
-    class="fixed z-50 flex flex-col overflow-hidden rounded-3xl border border-border bg-surface shadow-2xl {dragging
+    class="{anchored
+      ? 'relative flex h-full min-h-0 shrink-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-md'
+      : 'fixed z-50 flex flex-col overflow-hidden rounded-3xl border border-border bg-surface shadow-2xl'} {dragging && !anchored
       ? 'select-none'
       : ''}"
-    style:left="{pos.x}px"
-    style:top="{pos.y}px"
     style:width="{panelWidth()}px"
-    style:max-height="{panelMaxH()}px"
+    style:max-height={anchored ? undefined : `${panelMaxH()}px`}
+    style:left={anchored ? undefined : `${pos.x}px`}
+    style:top={anchored ? undefined : `${pos.y}px`}
     style:box-shadow="var(--shadow)"
     aria-label="Compagnon IA — suggestions"
   >
+    {#if anchored}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Redimensionner le panneau"
+        title="Glisse pour ajuster la largeur ({COMPANION_ANCHORED_WIDTH_MIN}–{COMPANION_ANCHORED_WIDTH_MAX} px)"
+        class="absolute left-0 top-0 z-10 h-full w-1.5 cursor-col-resize bg-transparent hover:bg-accent-lavender/30"
+        onpointerdown={onResizePointerDown}
+      ></div>
+    {/if}
     <header
       role="toolbar"
       tabindex="0"
-      aria-label="Déplacer le panneau compagnon IA"
-      class="flex cursor-grab items-center justify-between border-b border-border bg-surface-muted px-3 py-2 active:cursor-grabbing"
-      onpointerdown={onHeaderPointerDown}
-      onpointermove={onHeaderPointerMove}
-      onpointerup={onHeaderPointerUp}
-      onpointercancel={onHeaderPointerUp}
+      aria-label={anchored ? "En-tête Compagnon IA" : "Déplacer le panneau compagnon IA"}
+      class="flex items-center justify-between border-b border-border bg-surface-muted px-3 py-2 {anchored
+        ? ''
+        : 'cursor-grab active:cursor-grabbing'}"
+      onpointerdown={anchored ? undefined : onHeaderPointerDown}
+      onpointermove={anchored ? undefined : onHeaderPointerMove}
+      onpointerup={anchored ? undefined : onHeaderPointerUp}
+      onpointercancel={anchored ? undefined : onHeaderPointerUp}
     >
       <div class="min-w-0 pr-2">
         <h3 class="flex items-center gap-1.5 text-sm font-semibold">
@@ -377,6 +455,7 @@
         <p class="text-[11px] text-text-muted">Scribe pixel · skills · dictée</p>
       </div>
       <div class="flex shrink-0 items-center gap-1">
+        {#if !anchored}
         <div
           class="flex rounded-lg border border-border bg-surface p-0.5"
           role="group"
@@ -396,6 +475,7 @@
             </button>
           {/each}
         </div>
+        {/if}
         <button
           type="button"
           class="rounded-lg px-2 py-1 text-xs text-text-muted hover:bg-surface"
@@ -406,6 +486,44 @@
         </button>
       </div>
     </header>
+
+    <div class="border-b border-border bg-surface px-2 py-1.5" role="tablist" aria-label="Sections du Compagnon">
+      <div class="flex gap-1">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "proposals"}
+          class="flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold {activeTab === 'proposals'
+            ? 'bg-accent-lavender/30 text-text'
+            : 'text-text-muted hover:bg-surface-muted'}"
+          onclick={() => (activeTab = "proposals")}
+        >
+          Propositions{#if pendingCount}<span class="ml-1 text-accent-lavender-text">({pendingCount})</span>{/if}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "context"}
+          class="flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold {activeTab === 'context'
+            ? 'bg-accent-lavender/30 text-text'
+            : 'text-text-muted hover:bg-surface-muted'}"
+          onclick={() => (activeTab = "context")}
+        >
+          Contexte
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "history"}
+          class="flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold {activeTab === 'history'
+            ? 'bg-accent-lavender/30 text-text'
+            : 'text-text-muted hover:bg-surface-muted'}"
+          onclick={() => (activeTab = "history")}
+        >
+          Historique IA
+        </button>
+      </div>
+    </div>
 
     <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <section class="border-b border-border bg-accent-lavender/10 px-3 py-2.5">
@@ -464,7 +582,7 @@
         {/if}
       </section>
 
-      {#if companionIssues.length}
+      {#if activeTab === "proposals" && companionIssues.length}
         <section class="space-y-2 border-b border-border bg-danger/5 px-3 py-2.5" aria-live="polite">
           {#each companionIssues as issue (issue.id)}
             <article class="rounded-xl border border-danger/35 bg-surface p-2.5">
@@ -504,6 +622,7 @@
         </section>
       {/if}
 
+      {#if activeTab === "proposals"}
       <div class="flex items-center justify-between border-b border-border bg-surface-muted/30 px-3 py-1.5">
         <span class="text-[11px] font-medium text-text-muted">
           {suggestions.length} suggestion{suggestions.length === 1 ? "" : "s"}
@@ -722,6 +841,121 @@
         </article>
       {/each}
       </div>
+      {/if}
+
+      {#if activeTab === "context"}
+        <section class="space-y-3 border-b border-border px-3 py-3">
+          <div>
+            <p class="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Sources RAG (dernière action)</p>
+            {#if latestRagRefs.length}
+              <ul class="mt-1.5 space-y-1">
+                {#each latestRagRefs as ref, i (ref.path + i)}
+                  <li>
+                    <button
+                      type="button"
+                      class="w-full rounded-lg border border-border bg-surface px-2 py-1.5 text-left text-[11px] hover:bg-surface-muted"
+                      title={ragSourceTooltip(ref)}
+                      onclick={() => openRagRef(ref)}
+                    >
+                      <span class="font-medium text-accent-blue-text">{ref.title}</span>
+                      {#if ref.excerpt}
+                        <span class="mt-0.5 block text-text-muted">{ref.excerpt}</span>
+                      {/if}
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="mt-1 text-[11px] text-text-muted">Aucune source listée pour l'instant.</p>
+            {/if}
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Notes proches</p>
+              <button
+                type="button"
+                class="rounded-md px-2 py-0.5 text-[11px] text-accent-blue-text hover:bg-surface-muted"
+                disabled={contextLoading || nearbyLoading}
+                onclick={() => onRefreshContext?.()}
+              >
+                Rafraîchir
+              </button>
+            </div>
+            {#if nearbyLoading}
+              <p class="mt-1 text-[11px] text-text-muted">Recherche sémantique…</p>
+            {:else if nearbyNotes.length}
+              <ul class="mt-1.5 space-y-1">
+                {#each nearbyNotes as hit (hit.path)}
+                  <li>
+                    <button
+                      type="button"
+                      class="w-full rounded-lg border border-border px-2 py-1.5 text-left text-[11px] hover:bg-surface-muted"
+                      onclick={() => onOpenNotePath?.(hit.path)}
+                    >
+                      <span class="font-medium">{hit.title}</span>
+                      <span class="block truncate text-text-muted">{hit.snippet}</span>
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="mt-1 text-[11px] text-text-muted">Ouvre une note ou rafraîchis pour voir des voisines RAG.</p>
+            {/if}
+          </div>
+
+          <div>
+            <p class="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Rétroliens</p>
+            {#if contextLoading}
+              <p class="mt-1 text-[11px] text-text-muted">Calcul…</p>
+            {:else if backlinks.length}
+              <ul class="mt-1.5 space-y-1">
+                {#each backlinks as hit (hit.path)}
+                  <li>
+                    <button
+                      type="button"
+                      class="w-full rounded-lg border border-border px-2 py-1.5 text-left text-[11px] hover:bg-surface-muted"
+                      onclick={() => onOpenNotePath?.(hit.path)}
+                    >
+                      {hit.title}
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="mt-1 text-[11px] text-text-muted">Aucun rétrolien vers cette note pour l'instant.</p>
+            {/if}
+          </div>
+        </section>
+      {/if}
+
+      {#if activeTab === "history"}
+        <section class="space-y-2 border-b border-border px-3 py-3">
+          {#if historyEntries.length === 0}
+            <p class="text-[11px] text-text-muted">Rien encore — les propositions appliquées, ajustées ou ignorées s'affichent ici.</p>
+          {:else}
+            {#each historyEntries as row (row.id)}
+              <article class="rounded-xl border border-border bg-surface-muted/70 px-2.5 py-2">
+                <div class="flex items-center justify-between gap-2 text-[11px] text-text-muted">
+                  <span>{new Date(row.at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</span>
+                  <span class="font-medium text-text">{row.action}</span>
+                </div>
+                <p class="mt-0.5 text-[11px] font-semibold">{row.targetLabel}</p>
+                <p class="mt-1 text-[11px] leading-snug text-text-muted">{row.preview}</p>
+                {#if row.fullText?.trim()}
+                  <button
+                    type="button"
+                    class="mt-1.5 rounded-lg border border-border px-2 py-0.5 text-[11px] hover:bg-surface"
+                    onclick={() => onCopyHistoryText?.(row.fullText ?? row.preview)}
+                  >
+                    Copier le texte proposé
+                  </button>
+                {/if}
+              </article>
+            {/each}
+          {/if}
+        </section>
+      {/if}
 
       <section class="border-b border-border px-3 py-1">
         <button
