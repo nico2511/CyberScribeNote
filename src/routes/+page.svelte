@@ -99,6 +99,7 @@
     dismissSuggestion,
     dismissAllSuggestionsForNote,
     suggestionsForActiveNote,
+    dismissCompanionIssue,
     editorHighlightFromSuggestions,
     resetAiQueue,
   } from "$lib/stores/aiQueue.svelte";
@@ -115,7 +116,8 @@
     runCustomPrompt,
     aiOrchestratorDepsFromPage,
   } from "$lib/app/aiOrchestrator";
-  import type { ThemeMode } from "$lib/types";
+  import { createAutoClearStatusSetter } from "$lib/app/statusMessageAutoClear";
+  import type { AiCompanionRetryContext, ThemeMode } from "$lib/types";
 
   let theme = $state<ThemeMode>("light");
   let settingsOpen = $state(false);
@@ -140,6 +142,15 @@
   let pendingImageMarkdown = $state<string | null>(null);
   let proactiveStatus = $state("");
   let statusMessage = $state("");
+  const autoClearStatus = createAutoClearStatusSetter(
+    () => statusMessage,
+    (msg) => {
+      statusMessage = msg;
+    },
+  );
+  function setStatus(msg: string) {
+    autoClearStatus(msg);
+  }
   let autoSummaryTimer: ReturnType<typeof setTimeout> | null = null;
   let unlisteners: UnlistenFn[] = [];
 
@@ -182,7 +193,7 @@
 
   const showAutoTypoNotice = createAutoTypoNotice(
     (msg) => {
-      statusMessage = msg;
+      setStatus(msg);
     },
     () => statusMessage,
   );
@@ -217,7 +228,7 @@
       ollamaAvailable: ollamaSession.status.available,
       proactiveStatus: proactiveStatusRef,
       setStatus: (msg) => {
-        statusMessage = msg;
+        setStatus(msg);
         proactiveStatus = proactiveStatusRef.value;
       },
       runBatchAutoTypoFix: () => runBatchAutoTypoFix(autoTypoDeps()),
@@ -235,7 +246,7 @@
 
   async function handleVoiceToggle() {
     await handleVoiceToggleStore((msg) => {
-      statusMessage = msg;
+      setStatus(msg);
     });
   }
 
@@ -298,7 +309,7 @@
   function voiceDeps() {
     return {
       setStatus: (msg: string) => {
-        statusMessage = msg;
+        setStatus(msg);
       },
       silenceAiHelpers,
       openSearch: () => openSearchPanel(),
@@ -324,7 +335,7 @@
   function vaultUiDeps() {
     return {
       setStatus: (msg: string) => {
-        statusMessage = msg;
+        setStatus(msg);
       },
       openNote: loadNote,
       openSettings,
@@ -334,11 +345,11 @@
   function noteImageDeps() {
     return {
       setStatus: (msg: string) => {
-        statusMessage = msg;
+        setStatus(msg);
       },
       queueMarkdown: (markdown: string, statusMsg: string) => {
         pendingImageMarkdown = markdown;
-        statusMessage = statusMsg;
+        setStatus(statusMsg);
       },
     };
   }
@@ -347,7 +358,7 @@
     await openNoteByWikilinkQuery(query, {
       entries: vaultStore.entries,
       setStatus: (msg) => {
-        statusMessage = msg;
+        setStatus(msg);
       },
       openNote: loadNote,
     });
@@ -359,7 +370,7 @@
 
   async function ensureOllamaRunning(silent = false) {
     return ensureOllamaCore(silent, (msg) => {
-      statusMessage = msg;
+      setStatus(msg);
     });
   }
 
@@ -375,7 +386,7 @@
       ensureOllamaRunning,
       openSettings,
       setStatus: (msg) => {
-        statusMessage = msg;
+        setStatus(msg);
       },
       onContentChange: handleContentChange,
       setEditorCursor: (n) => {
@@ -396,7 +407,7 @@
     const ok = await ensureOllamaRunning();
     if (!ok) {
       openSettings();
-      statusMessage = "Ollama hors ligne — lancez-le ou installez-le dans Réglages.";
+      setStatus("Ollama hors ligne — lancez-le ou installez-le dans Réglages.");
     }
   }
 
@@ -452,7 +463,7 @@
       enabled: autoSummarizeEnabled,
       activeModel,
       setStatus: (msg: string) => {
-        statusMessage = msg;
+        setStatus(msg);
       },
       ensureOllamaRunning,
       ollamaAvailable: ollamaSession.status.available,
@@ -514,7 +525,7 @@
   async function handleSkillPlan(ids: SkillId[]) {
     setCompanionOpen(true);
     await runSkillSequence(ids, handleSkill, (msg) => {
-      statusMessage = msg;
+      setStatus(msg);
     });
   }
 
@@ -527,6 +538,20 @@
 
   async function handleCustomPrompt(instruction: string) {
     await runCustomPrompt(aiDeps(), instruction);
+  }
+
+  async function handleCompanionIssueRetry(ctx: AiCompanionRetryContext) {
+    if (ctx.kind === "aiAction") await runAiAction(aiDeps(), ctx.request);
+    else if (ctx.kind === "skill") await runSkill(aiDeps(), ctx.skillId);
+    else await runCustomPrompt(aiDeps(), ctx.instruction);
+  }
+
+  function handleOpenRagSource(query: string) {
+    void openNoteByWikilinkQuery(query, {
+      entries: vaultStore.entries,
+      setStatus,
+      openNote: loadNote,
+    });
   }
 
 
@@ -558,7 +583,7 @@
         },
         silenceAiHelpers,
         setStatus: (msg) => {
-          statusMessage = msg;
+          setStatus(msg);
         },
         buddyEnabled: buddySession.enabled,
         onBuddyApplied: (tip) => {
@@ -678,7 +703,7 @@
 
   onMount(async () => {
     const startup = await runAppStartup((msg) => {
-      statusMessage = msg;
+      setStatus(msg);
     });
     theme = startup.theme;
     proactiveEnabled = startup.proactiveEnabled;
@@ -692,7 +717,7 @@
         {
           onTranscript: handleVoiceTranscript,
           setStatus: (msg) => {
-            statusMessage = msg;
+            setStatus(msg);
           },
           refreshVoice,
         },
@@ -859,7 +884,7 @@
     resetAiQueue();
     historyOpen = false;
     await refreshVault();
-    statusMessage = `Vault : ${path}`;
+    setStatus(`Vault : ${path}`);
   }}
   voiceStatus={voiceSession.status}
   companionOpen={aiQueue.companionOpen}
@@ -890,6 +915,12 @@
   onApplySuggestion={applySuggestion}
   onDismissSuggestion={dismissSuggestion}
   onDismissAllSuggestions={() => dismissAllSuggestionsForNote(noteSession.selectedPath)}
+  companionIssues={aiQueue.companionIssues.filter(
+    (i) => !i.notePath || i.notePath === noteSession.selectedPath,
+  )}
+  onDismissCompanionIssue={dismissCompanionIssue}
+  onRetryCompanionIssue={handleCompanionIssueRetry}
+  onOpenRagSource={handleOpenRagSource}
   onCompanionClose={() => setCompanionOpen(false)}
   onCustomPromptFocusChange={(focused) => (customPromptFocused = focused)}
   onDictationToPromptConsumed={() => (voiceSession.pendingPromptDictation = null)}
@@ -928,7 +959,7 @@
     noteSession.content = next;
     noteSession.savedContent = next;
     noteSession.dirty = false;
-    statusMessage = "Version restaurée.";
+    setStatus("Version restaurée.");
     notify({
       kind: "success",
       title: "Historique",

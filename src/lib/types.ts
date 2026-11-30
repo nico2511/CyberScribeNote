@@ -120,7 +120,29 @@ export interface AiSuggestion {
   skillId?: string;
   /** Titres ou chemins des notes citées via RAG pour cette proposition. */
   sources?: string[];
+  /** Métadonnées RAG pour ouvrir la note et afficher un extrait au survol. */
+  sourceRefs?: RagSourceRef[];
   selection?: { start: number; end: number; text: string };
+}
+
+export interface RagSourceRef {
+  title: string;
+  path: string;
+  excerpt: string;
+}
+
+/** Contexte pour relancer une action IA depuis une carte d'erreur du Compagnon. */
+export type AiCompanionRetryContext =
+  | { kind: "aiAction"; request: import("$lib/voice/commands").AiActionRequest }
+  | { kind: "skill"; skillId: import("$lib/ai/skills").SkillId }
+  | { kind: "customPrompt"; instruction: string };
+
+export interface AiCompanionIssue {
+  id: string;
+  message: string;
+  notePath?: string;
+  promptHint?: string;
+  retry?: AiCompanionRetryContext;
 }
 
 export interface ProactiveSuggestionResponse {

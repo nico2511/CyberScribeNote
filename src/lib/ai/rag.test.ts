@@ -36,7 +36,7 @@ describe("fetchRagContext", () => {
 
   it("returns empty for short queries without calling invoke", async () => {
     const out = await fetchRagContext("court");
-    expect(out).toEqual({ context: "", sources: [] });
+    expect(out).toEqual({ context: "", sources: [], sourceRefs: [] });
     expect(invoke).not.toHaveBeenCalled();
   });
 
@@ -45,14 +45,14 @@ describe("fetchRagContext", () => {
       "Index RAG absent — lancez « Indexer le vault » dans Réglages.",
     );
     const out = await fetchRagContext("requête assez longue pour rag");
-    expect(out).toEqual({ context: "", sources: [] });
+    expect(out).toEqual({ context: "", sources: [], sourceRefs: [] });
     expect(notify).not.toHaveBeenCalled();
   });
 
   it("notifies on real RAG failures but continues without context", async () => {
     vi.mocked(invoke).mockRejectedValue("Ollama embeddings inaccessible : timed out");
     const out = await fetchRagContext("requête assez longue pour rag");
-    expect(out).toEqual({ context: "", sources: [] });
+    expect(out).toEqual({ context: "", sources: [], sourceRefs: [] });
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({
         key: "rag-query-error",
@@ -70,6 +70,9 @@ describe("fetchRagContext", () => {
     ]);
     const out = await fetchRagContext("requête assez longue pour rag");
     expect(out.sources).toEqual(["Note A", "Note B"]);
+    expect(out.sourceRefs).toHaveLength(3);
+    expect(out.sourceRefs[0]?.path).toBe("a.md");
+    expect(out.sourceRefs[0]?.excerpt).toBe("excerpt a");
     expect(out.context).toContain("Note A");
     expect(out.context).toContain("=== CONTEXTE");
   });

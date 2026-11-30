@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { AiSuggestion, VoiceStatus } from "$lib/types";
+  import type { AiCompanionIssue, AiCompanionRetryContext, AiSuggestion, RagSourceRef, VoiceStatus } from "$lib/types";
   import SuggestionDiff from "$lib/components/SuggestionDiff.svelte";
   import { skillsInMenu, type SkillId } from "$lib/ai/skills";
   import { combineSkillPlan, routeSkillsFromIntent, type SkillRouteInput } from "$lib/ai/skillRouter";
@@ -50,6 +50,10 @@
     onApply: (id: string) => void;
     onDismiss: (id: string) => void;
     onDismissAll: () => void;
+    companionIssues?: AiCompanionIssue[];
+    onDismissIssue?: (id: string) => void;
+    onRetryIssue?: (ctx: AiCompanionRetryContext) => void | Promise<void>;
+    onOpenRagSource?: (query: string) => void;
     onClose: () => void;
     onCustomPromptFocusChange?: (focused: boolean) => void;
     /** Fragment de dictée à coller dans le prompt custom (id pour rejouer). */
@@ -77,6 +81,10 @@
     onApply,
     onDismiss,
     onDismissAll,
+    companionIssues = [],
+    onDismissIssue,
+    onRetryIssue,
+    onOpenRagSource,
     onClose,
     onCustomPromptFocusChange,
     dictationToPrompt = null,
@@ -236,6 +244,32 @@
     voiceSectionOpen = !voiceSectionOpen;
     saveCompanionVoiceOpen(voiceSectionOpen);
   }
+
+  function openIssueInPrompt(hint: string) {
+    const piece = hint.trim();
+    if (!piece) return;
+    customPrompt = piece;
+    saveCustomPrompt(piece);
+    queueMicrotask(() => customPromptEl?.focus());
+  }
+
+  function ragSourceTooltip(ref: RagSourceRef): string {
+    const excerpt = ref.excerpt ? ` — ${ref.excerpt}` : "";
+    return `${ref.path}${excerpt}`;
+  }
+
+  function ragRefsForSuggestion(s: AiSuggestion): RagSourceRef[] {
+    if (s.sourceRefs?.length) return s.sourceRefs;
+    return (s.sources ?? []).map((title) => ({
+      title,
+      path: title,
+      excerpt: "",
+    }));
+  }
+
+  function openRagRef(ref: RagSourceRef) {
+    onOpenRagSource?.(ref.title || ref.path);
+  }
 </script>
 
 {#if open}
@@ -355,6 +389,46 @@
         {/if}
       </section>
 
+      {#if companionIssues.length}
+        <section class="space-y-2 border-b border-border bg-danger/5 px-3 py-2.5" aria-live="polite">
+          {#each companionIssues as issue (issue.id)}
+            <article class="rounded-xl border border-danger/35 bg-surface p-2.5">
+              <div class="flex items-start justify-between gap-2">
+                <p class="text-[11px] leading-snug text-text">{issue.message}</p>
+                <button
+                  type="button"
+                  class="shrink-0 rounded-md px-1 text-xs text-text-muted hover:bg-surface-muted hover:text-text"
+                  aria-label="Ignorer"
+                  onclick={() => onDismissIssue?.(issue.id)}
+                >
+                  ✕
+                </button>
+              </div>
+              <div class="mt-2 flex flex-wrap gap-1">
+                {#if issue.retry}
+                  <button
+                    type="button"
+                    class="rounded-lg bg-accent-blue/25 px-2 py-1 text-[11px] font-medium hover:bg-accent-blue/40"
+                    onclick={() => void onRetryIssue?.(issue.retry!)}
+                  >
+                    Réessayer
+                  </button>
+                {/if}
+                {#if issue.promptHint?.trim()}
+                  <button
+                    type="button"
+                    class="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-surface-muted"
+                    onclick={() => openIssueInPrompt(issue.promptHint!)}
+                  >
+                    Ouvrir dans le prompt libre
+                  </button>
+                {/if}
+              </div>
+            </article>
+          {/each}
+        </section>
+      {/if}
+
       <div class="flex items-center justify-between border-b border-border bg-surface-muted/30 px-3 py-1.5">
         <span class="text-[11px] font-medium text-text-muted">
           {suggestions.length} suggestion{suggestions.length === 1 ? "" : "s"}
@@ -369,9 +443,21 @@
       <div class="space-y-2 border-b border-border px-3 py-2.5">
       {#if aiLoading || proactiveLoading}
         <div class="space-y-1.5">
-          <p class="text-xs text-accent-blue-text">
-            {proactiveLoading ? "Analyse contextuelle…" : "Réflexion en cours…"}
-          </p>
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs text-accent-blue-text">
+              {proactiveLoading ? "Analyse contextuelle…" : "Réflexion en cours…"}
+            </p>
+            {#if aiLoading && aiQueue.activeRequestId}
+              <button
+                type="button"
+                class="rounded-lg border border-danger/40 bg-danger/10 px-2 py-0.5 text-[11px] font-medium text-danger hover:bg-danger/20"
+                aria-label="Annuler la requête IA en cours"
+                onclick={() => void cancelOllamaStream()}
+              >
+                Annuler
+              </button>
+            {/if}
+          </div>
           {#if aiLoading && aiQueue.streamPreview}
             <pre
               class="max-h-32 overflow-y-auto whitespace-pre-wrap rounded-xl border border-accent-lavender/30 bg-surface-muted/60 px-2 py-1.5 font-sans text-[11px] leading-relaxed text-text"
@@ -401,10 +487,21 @@
           {#if s.reason}
             <p class="mb-1.5 text-[11px] leading-snug text-text-muted italic">{s.reason}</p>
           {/if}
-          {#if s.sources?.length}
-            <p class="mb-1.5 text-[11px] leading-snug text-text-muted" title="Notes utilisées pour le contexte RAG">
-              Sources : {s.sources.join(" · ")}
-            </p>
+          {#if ragRefsForSuggestion(s).length}
+            <div class="mb-1.5 flex flex-wrap items-center gap-1 text-[11px] text-text-muted">
+              <span class="shrink-0 font-medium">Sources :</span>
+              {#each ragRefsForSuggestion(s) as ref, i (ref.path + i)}
+                {#if i > 0}<span aria-hidden="true">·</span>{/if}
+                <button
+                  type="button"
+                  class="max-w-[8.5rem] truncate text-left text-accent-blue-text underline decoration-accent-blue/40 underline-offset-2 hover:decoration-accent-blue"
+                  title={ragSourceTooltip(ref)}
+                  onclick={() => openRagRef(ref)}
+                >
+                  {ref.title}
+                </button>
+              {/each}
+            </div>
           {/if}
           {#if s.applyMode === "append" || s.action === "summarize"}
             <div class="mb-2 rounded-lg border border-accent-mint/40 bg-accent-mint/10 px-2 py-1.5">

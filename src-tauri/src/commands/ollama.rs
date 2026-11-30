@@ -1266,14 +1266,12 @@ pub async fn ollama_custom_prompt_stream(
     result
 }
 
-#[tauri::command]
-pub async fn ollama_summarize_note(
-    content: String,
-    model: Option<String>,
-    note_context: Option<String>,
-    rag_context: Option<String>,
-) -> Result<String, String> {
-    let context_block = format_note_context(note_context.as_deref());
+fn build_summarize_chat_messages(
+    content: &str,
+    note_context: Option<&str>,
+    rag_context: Option<&str>,
+) -> (String, String) {
+    let context_block = format_note_context(note_context);
     let mut system = system_with_note_rule(
         FAITHFUL_SYSTEM,
         &format!(
@@ -1285,27 +1283,20 @@ pub async fn ollama_summarize_note(
         ),
     );
     let mut user = String::new();
-    append_rag_to_chat(
-        &mut system,
-        &mut user,
-        rag_context.as_deref(),
-        "derive",
-    );
-    user.push_str(&wrap_note(&content));
-    ollama_chat_with(system, user, model, generate_params("summarize")).await
+    append_rag_to_chat(&mut system, &mut user, rag_context, "derive");
+    user.push_str(&wrap_note(content));
+    (system, user)
 }
 
-#[tauri::command]
-pub async fn ollama_transform_note(
-    action: String,
-    content: String,
-    model: Option<String>,
-    note_context: Option<String>,
-    target_language: Option<String>,
-    rag_context: Option<String>,
-) -> Result<String, String> {
-    let context_block = format_note_context(note_context.as_deref());
-    let (mut system, mut user) = match action.as_str() {
+fn build_transform_chat_messages(
+    action: &str,
+    content: &str,
+    note_context: Option<&str>,
+    target_language: Option<&str>,
+    rag_context: Option<&str>,
+) -> Result<(String, String, &'static str), String> {
+    let context_block = format_note_context(note_context);
+    let (mut system, mut user) = match action {
         "reformulate" => {
             let system = system_with_note_rule(
                 FAITHFUL_SYSTEM,
@@ -1338,11 +1329,10 @@ pub async fn ollama_transform_note(
         "translate" | "translate_en" | "translate_de" | "translate_es" | "translate_it"
         | "translate_pt" | "translate_nl" => {
             let lang = target_language
-                .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(|s| s.to_string())
-                .unwrap_or_else(|| match action.as_str() {
+                .unwrap_or_else(|| match action {
                     "translate_de" => "allemand".into(),
                     "translate_es" => "espagnol".into(),
                     "translate_it" => "italien".into(),
@@ -1364,22 +1354,115 @@ pub async fn ollama_transform_note(
         _ => return Err(format!("Action IA inconnue : {action}")),
     };
     if action == "reformulate" {
-        append_rag_to_chat(
-            &mut system,
-            &mut user,
-            rag_context.as_deref(),
-            "transform",
-        );
+        append_rag_to_chat(&mut system, &mut user, rag_context, "transform");
     }
-    user.push_str(&wrap_note(&content));
-    let kind = if action.starts_with("translate") {
-        "translate"
-    } else {
-        action.as_str()
+    user.push_str(&wrap_note(content));
+    let kind: &'static str = match action {
+        "reformulate" => "reformulate",
+        "correct" => "correct",
+        "translate" | "translate_en" | "translate_de" | "translate_es" | "translate_it"
+        | "translate_pt" | "translate_nl" => "translate",
+        _ => unreachable!("action filtrée par le match ci-dessus"),
     };
+    Ok((system, user, kind))
+}
+
+#[tauri::command]
+pub async fn ollama_summarize_note(
+    content: String,
+    model: Option<String>,
+    note_context: Option<String>,
+    rag_context: Option<String>,
+) -> Result<String, String> {
+    let (system, user) = build_summarize_chat_messages(
+        &content,
+        note_context.as_deref(),
+        rag_context.as_deref(),
+    );
+    ollama_chat_with(system, user, model, generate_params("summarize")).await
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn ollama_summarize_note_stream(
+    app: AppHandle,
+    state: State<'_, OllamaCancelState>,
+    request_id: String,
+    content: String,
+    model: Option<String>,
+    note_context: Option<String>,
+    rag_context: Option<String>,
+) -> Result<String, String> {
+    let cancel = state.register(&request_id);
+    let (system, user) = build_summarize_chat_messages(
+        &content,
+        note_context.as_deref(),
+        rag_context.as_deref(),
+    );
+    let params = generate_params("summarize");
+    let result = async {
+        let response = ollama_chat_stream_request(system, user, model, &params).await?;
+        read_ollama_ndjson_stream(&app, &request_id, &cancel, response, extract_chat_stream_chunk).await
+    }
+    .await;
+    state.remove(&request_id);
+    result
+}
+
+#[tauri::command]
+pub async fn ollama_transform_note(
+    action: String,
+    content: String,
+    model: Option<String>,
+    note_context: Option<String>,
+    target_language: Option<String>,
+    rag_context: Option<String>,
+) -> Result<String, String> {
+    let (system, user, kind) = build_transform_chat_messages(
+        &action,
+        &content,
+        note_context.as_deref(),
+        target_language.as_deref(),
+        rag_context.as_deref(),
+    )?;
     ollama_chat_with(system, user, model, generate_params(kind))
         .await
         .map(|raw| sanitize_ai_response_safe(&raw, &action, &content))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn ollama_transform_note_stream(
+    app: AppHandle,
+    state: State<'_, OllamaCancelState>,
+    request_id: String,
+    action: String,
+    content: String,
+    model: Option<String>,
+    note_context: Option<String>,
+    target_language: Option<String>,
+    rag_context: Option<String>,
+) -> Result<String, String> {
+    let content_for_sanitize = content.clone();
+    let (system, user, kind) = build_transform_chat_messages(
+        &action,
+        &content,
+        note_context.as_deref(),
+        target_language.as_deref(),
+        rag_context.as_deref(),
+    )?;
+    let cancel = state.register(&request_id);
+    let action_for_sanitize = action.clone();
+    let params = generate_params(kind);
+    let result = async {
+        let response = ollama_chat_stream_request(system, user, model, &params).await?;
+        read_ollama_ndjson_stream(&app, &request_id, &cancel, response, extract_chat_stream_chunk)
+            .await
+            .map(|raw| sanitize_ai_response_safe(&raw, &action_for_sanitize, &content_for_sanitize))
+    }
+    .await;
+    state.remove(&request_id);
+    result
 }
 
 #[tauri::command]

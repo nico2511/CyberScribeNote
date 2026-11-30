@@ -164,7 +164,4 @@ export async function processVoiceTranscript(
   }
 
   deps.appendTranscript(parsed.text);
-  const preview = `« ${parsed.text.slice(0, 60)}${parsed.text.length > 60 ? "…" : ""} »`;
-  deps.setStatus(`Dictée insérée : ${preview}`);
-  notify({ kind: "success", title: "Dictée insérée", message: preview });
 }

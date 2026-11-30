@@ -4,7 +4,9 @@ import {
   beginAiRequest,
   clearSuggestionsForNote,
   dismissAllSuggestionsForNote,
+  dismissCompanionIssue,
   dismissSuggestion,
+  pushCompanionIssue,
   suggestionsForActiveNote,
   editorHighlightFromSuggestions,
   endAiRequest,
@@ -141,6 +143,17 @@ describe("aiQueue", () => {
     dismissAllSuggestionsForNote("a.md");
     expect(aiQueue.aiSuggestions).toHaveLength(1);
     expect(aiQueue.aiSuggestions[0].notePath).toBe("b.md");
+  });
+
+  it("pushCompanionIssue and dismissCompanionIssue", () => {
+    pushCompanionIssue({
+      message: "Erreur test",
+      retry: { kind: "skill", skillId: "clarify" },
+    });
+    expect(aiQueue.companionIssues).toHaveLength(1);
+    const id = aiQueue.companionIssues[0].id;
+    dismissCompanionIssue(id);
+    expect(aiQueue.companionIssues).toHaveLength(0);
   });
 
   it("clearSuggestionsForNote filters by path", () => {

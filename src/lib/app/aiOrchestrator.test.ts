@@ -64,9 +64,14 @@ describe("runAiAction", () => {
     vi.mocked(fetchRagContext).mockResolvedValue({
       context: "=== CONTEXTE ===\nExtrait",
       sources: ["Note liée"],
+      sourceRefs: [{ title: "Note liée", path: "liee.md", excerpt: "Extrait" }],
     });
-    vi.mocked(invoke).mockResolvedValue("Résumé concis en trois phrases.");
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "ollama_summarize_note_stream") return "Résumé concis en trois phrases.";
+      throw new Error(`unexpected ${cmd}`);
+    });
     await runAiAction(baseDeps(), { action: "summarize" });
+    expect(aiQueue.aiSuggestions).toHaveLength(1);
     expect(aiQueue.aiSuggestions[0]?.sources).toEqual(["Note liée"]);
     expect(aiQueue.aiLoading).toBe(false);
   });
@@ -76,6 +81,16 @@ describe("runAiAction", () => {
     await runAiAction(baseDeps(), { action: "translate", translateTo: "en" });
     expect(aiQueue.aiLoading).toBe(false);
     expect(aiQueue.aiSuggestions).toHaveLength(0);
+    expect(aiQueue.companionIssues.length).toBeGreaterThan(0);
+  });
+
+  it("calls streaming transform command for reformulate", async () => {
+    vi.mocked(invoke).mockResolvedValue("Texte reformulé plus clair.");
+    await runAiAction(baseDeps(), { action: "reformulate" });
+    expect(invoke).toHaveBeenCalledWith(
+      "ollama_transform_note_stream",
+      expect.objectContaining({ action: "reformulate", requestId: expect.any(String) }),
+    );
   });
 });
 
@@ -97,8 +112,8 @@ describe("runSkill", () => {
       "decisions",
     );
     expect(invoke).toHaveBeenCalledWith(
-      "ollama_custom_prompt",
-      expect.objectContaining({ mode: "derive" }),
+      "ollama_custom_prompt_stream",
+      expect.objectContaining({ mode: "derive", requestId: expect.any(String) }),
     );
     expect(aiQueue.aiLoading).toBe(false);
   });
@@ -115,7 +130,7 @@ describe("runSkill", () => {
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({ key: "ai-truncate", title: "Texte tronqué" }),
     );
-    const call = vi.mocked(invoke).mock.calls.find((c) => c[0] === "ollama_custom_prompt");
+    const call = vi.mocked(invoke).mock.calls.find((c) => c[0] === "ollama_custom_prompt_stream");
     const payload = call?.[1] as { content: string; mode: string };
     expect(payload.mode).toBe("transform");
     expect(payload.content.length).toBe(AI_CONTENT_SOFT_LIMIT);

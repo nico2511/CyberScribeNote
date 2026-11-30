@@ -39,9 +39,15 @@ import { noteBody } from "$lib/note/frontmatter";
 import { locateSelectionInContent } from "$lib/note/caret";
 import { flattenNotes, noteStem } from "$lib/vault/wikilinks";
 import {
+  aiStreamWasCancelled,
+  invokeOllamaStreamCommand,
+  newAiStreamRequestId,
+} from "$lib/app/aiStreamRequest";
+import {
   aiQueue,
   beginAiRequest,
   endAiRequest,
+  pushCompanionIssue,
   pushSuggestion,
   stillCurrentAiRequest,
 } from "$lib/stores/aiQueue.svelte";
@@ -51,7 +57,42 @@ import type { AiAction, VaultEntry } from "$lib/types";
 import type { AiActionRequest, TextSelection } from "$lib/voice/commands";
 import { formatRelatedAppendix, relatedProposalStaysOnContext } from "$lib/app/relatedAppendix";
 import { runFolderIndexSkill } from "$lib/app/folderIndexSkill";
-import { beginOllamaStream, clearOllamaStream } from "$lib/app/ollamaStream";
+import { clearOllamaStream } from "$lib/app/ollamaStream";
+import type { AiCompanionRetryContext } from "$lib/types";
+import type { RagFetchResult } from "$lib/ai/rag";
+
+function ragExtras(rag: RagFetchResult): Pick<AiSuggestionFields, "sources" | "sourceRefs"> {
+  return {
+    ...(rag.sources.length > 0 ? { sources: rag.sources } : {}),
+    ...(rag.sourceRefs.length > 0 ? { sourceRefs: rag.sourceRefs } : {}),
+  };
+}
+
+type AiSuggestionFields = {
+  sources?: string[];
+  sourceRefs?: import("$lib/types").RagSourceRef[];
+};
+
+function reportCompanionFailure(
+  deps: AiOrchestratorDeps,
+  message: string,
+  options?: {
+    notePath?: string | null;
+    promptHint?: string;
+    retry?: AiCompanionRetryContext;
+    quiet?: boolean;
+  },
+): void {
+  if (!options?.quiet) {
+    pushCompanionIssue({
+      message,
+      notePath: options?.notePath ?? undefined,
+      promptHint: options?.promptHint,
+      retry: options?.retry,
+    });
+  }
+  deps.setStatus(message);
+}
 
 export type AiOrchestratorDeps = {
   content: string;
@@ -86,16 +127,22 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
   ) {
     const msg =
       "Sélection introuvable dans la note — resélectionnez le passage puis relancez l'action.";
-    deps.setStatus(msg);
     notify({ kind: "warning", title: "Sélection", message: msg, key: "ai-sel" });
+    reportCompanionFailure(deps, msg, {
+      notePath: deps.selectedPath,
+      retry: { kind: "aiAction", request },
+    });
     return;
   }
   const fullNote = !sel;
   const targetText = sel?.text ?? noteBody(deps.content);
   if (!targetText.trim()) {
     const msg = "La note est vide — rien à transformer.";
-    deps.setStatus(msg);
     notify({ kind: "warning", title: "IA", message: msg, key: "ai-empty" });
+    reportCompanionFailure(deps, msg, {
+      notePath: deps.selectedPath,
+      retry: { kind: "aiAction", request },
+    });
     return;
   }
 
@@ -111,7 +158,8 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
     }
   }
 
-  beginAiRequest();
+  const requestId = newAiStreamRequestId();
+  beginAiRequest({ requestId });
   aiQueue.companionOpen = true;
   const lang = translateTo ?? "en";
   const labels: Record<AiAction, string> = {
@@ -133,40 +181,57 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
     const wantsRag = action === "summarize";
     const ragResult = wantsRag
       ? await fetchRagContext(targetText.slice(0, 800), pathAtStart)
-      : { context: "", sources: [] as string[] };
+      : { context: "", sources: [], sourceRefs: [] };
 
     if (!stillCurrent()) return;
 
     if (action === "correct" && !deps.ollamaAvailable) {
       result = "";
     } else if (action === "summarize") {
-      result = await invoke<string>("ollama_summarize_note", {
-        content: targetText,
-        model: deps.activeModel,
-        noteContext: ctx,
-        ragContext: ragResult.context || null,
-      });
+      result = await invokeOllamaStreamCommand(
+        "ollama_summarize_note_stream",
+        {
+          content: targetText,
+          model: deps.activeModel,
+          noteContext: ctx,
+          ragContext: ragResult.context || null,
+        },
+        requestId,
+      );
     } else if (action === "translate") {
-      result = await invoke<string>("ollama_transform_note", {
-        action: "translate",
-        content: targetText,
-        model: deps.activeModel,
-        noteContext: ctx,
-        targetLanguage: translateLangLabel(lang).toLowerCase(),
-        ragContext: null,
-      });
+      result = await invokeOllamaStreamCommand(
+        "ollama_transform_note_stream",
+        {
+          action: "translate",
+          content: targetText,
+          model: deps.activeModel,
+          noteContext: ctx,
+          targetLanguage: translateLangLabel(lang).toLowerCase(),
+          ragContext: null,
+        },
+        requestId,
+      );
     } else {
-      result = await invoke<string>("ollama_transform_note", {
-        action,
-        content: targetText,
-        model: deps.activeModel,
-        noteContext: action === "correct" ? null : ctx,
-        targetLanguage: null,
-        ragContext: null,
-      });
+      result = await invokeOllamaStreamCommand(
+        "ollama_transform_note_stream",
+        {
+          action,
+          content: targetText,
+          model: deps.activeModel,
+          noteContext: action === "correct" ? null : ctx,
+          targetLanguage: null,
+          ragContext: null,
+        },
+        requestId,
+      );
     }
 
     if (!stillCurrent()) return;
+
+    if (aiStreamWasCancelled()) {
+      deps.setStatus("Requête IA annulée.");
+      return;
+    }
 
     const proposal = buildAiProposal(action, targetText, result);
     if (!proposal && action === "correct") {
@@ -188,19 +253,26 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
     }
 
     if (!proposal) {
-      deps.setStatus(
+      const msg =
         action === "correct"
           ? "Aucune correction trouvée pour ce passage."
           : action === "reformulate"
             ? "L'IA a dérivé du contenu — proposition rejetée. Réessayez."
-            : "Réponse IA vide — réessayez.",
-      );
+            : "Réponse IA vide — réessayez.";
+      reportCompanionFailure(deps, msg, {
+        notePath: pathAtStart,
+        retry: { kind: "aiAction", request },
+      });
       return;
     }
 
     if (action === "summarize") {
       if (isDuplicateSummary(extractExistingSummary(deps.content), proposal)) {
-        deps.setStatus("Ce résumé est déjà présent dans la note.");
+        const msg = "Ce résumé est déjà présent dans la note.";
+        reportCompanionFailure(deps, msg, {
+          notePath: pathAtStart,
+          retry: { kind: "aiAction", request },
+        });
         return;
       }
     }
@@ -209,7 +281,11 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
       (action === "translate" || action === "reformulate") &&
       !hasMeaningfulDiff(targetText, proposal)
     ) {
-      deps.setStatus("La proposition est identique au texte actuel.");
+      const msg = "La proposition est identique au texte actuel.";
+      reportCompanionFailure(deps, msg, {
+        notePath: pathAtStart,
+        retry: { kind: "aiAction", request },
+      });
       return;
     }
 
@@ -233,7 +309,7 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
       notePath: pathAtStart ?? undefined,
       applyMode: isSummary ? "append" : "replace",
       reason: isSummary ? "Sera ajouté en fin de note (complément)" : undefined,
-      ...(ragResult.sources.length > 0 ? { sources: ragResult.sources } : {}),
+      ...ragExtras(ragResult),
       selection:
         isSummary || !sel ? undefined : { start: sel.start, end: sel.end, text: sel.text },
     });
@@ -244,6 +320,10 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
     );
   } catch (e) {
     if (!stillCurrent()) return;
+    if (aiStreamWasCancelled()) {
+      deps.setStatus("Requête IA annulée.");
+      return;
+    }
     if (action === "correct") {
       const proposal = buildAiProposal("correct", targetText, "");
       if (proposal) {
@@ -261,9 +341,13 @@ export async function runAiAction(deps: AiOrchestratorDeps, request: AiActionReq
         return;
       }
     }
-    deps.setStatus(`Erreur IA : ${e}`);
+    const msg = `Erreur IA : ${e}`;
+    reportCompanionFailure(deps, msg, {
+      notePath: pathAtStart,
+      retry: { kind: "aiAction", request },
+    });
   } finally {
-    endAiRequest();
+    endAiRequest(requestId);
   }
 }
 
@@ -328,8 +412,17 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
     }
   }
 
-  beginAiRequest();
+  const requestId = newAiStreamRequestId();
+  beginAiRequest({ requestId });
   deps.setStatus(`${skill.label} — en cours…`);
+  const skillRetry: AiCompanionRetryContext = { kind: "skill", skillId: id };
+  const failSkill = (message: string, promptHint?: string) => {
+    reportCompanionFailure(deps, message, {
+      notePath: pathAtStart,
+      promptHint: promptHint ?? skill.llmInstruction,
+      retry: skillRetry,
+    });
+  };
   try {
     let promptContent = targetText;
     if (skill.needsUrlFetch) {
@@ -357,19 +450,18 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
     }
 
     let ragContext: string | null = null;
-    let ragSources: string[] = [];
-    const ragSourcesExtra = () =>
-      ragSources.length > 0 ? { sources: ragSources as string[] } : {};
+    let ragMeta: RagFetchResult = { context: "", sources: [], sourceRefs: [] };
+    const ragSourcesExtra = () => ragExtras(ragMeta);
     if (skill.wantsRag) {
       const rag = await fetchRagContext(
         targetText.slice(0, 800) || otherTitles.join(" "),
         pathAtStart,
       );
       if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
-      ragSources = rag.sources;
+      ragMeta = rag;
       const ragPacked = formatRelatedAppendix(rag.context).trim();
       if (skill.id === "related" && !ragPacked) {
-        deps.setStatus(skill.emptyMessage);
+        failSkill(skill.emptyMessage);
         return;
       }
       ragContext = ragPacked || null;
@@ -385,27 +477,36 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
       });
     }
 
-    const result = await invoke<string>("ollama_custom_prompt", {
-      instruction: skill.llmInstruction,
-      content: contentPacked.text,
-      model: deps.activeModel,
-      noteContext: deps.noteContext.trim() || null,
-      ragContext,
-      mode: skill.llmMode,
-    });
+    const result = await invokeOllamaStreamCommand(
+      "ollama_custom_prompt_stream",
+      {
+        instruction: skill.llmInstruction,
+        content: contentPacked.text,
+        model: deps.activeModel,
+        noteContext: deps.noteContext.trim() || null,
+        ragContext,
+        mode: skill.llmMode,
+      },
+      requestId,
+    );
     if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
+
+    if (aiStreamWasCancelled()) {
+      deps.setStatus("Requête IA annulée.");
+      return;
+    }
 
     let cleaned = sanitizeAiOutput(result, "custom", { backendSanitized: true });
     if (skill.id === "title") {
       const title = parseTitleProposal(cleaned);
       const noteForTitle = noteBody(deps.content) || targetText;
       if (!title || !titleStaysOnTopic(noteForTitle, title)) {
-        deps.setStatus(skill.emptyMessage);
+        failSkill(skill.emptyMessage);
         return;
       }
       const proposed = withProposedTitle(deps.content, title);
       if (!hasMeaningfulDiff(deps.content, proposed)) {
-        deps.setStatus(skill.emptyMessage);
+        failSkill(skill.emptyMessage);
         return;
       }
       pushSuggestion({
@@ -432,7 +533,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
       if (shortSel && sel) {
         const proposed = cleaned.trim();
         if (!proposed || isEmptyLlmAppendix(proposed) || !isGroundedTransform(selText, proposed)) {
-          deps.setStatus(skill.emptyMessage);
+          failSkill(skill.emptyMessage);
           return;
         }
         pushSuggestion({
@@ -486,7 +587,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
     if (skill.id === "template") {
       const body = cleaned.trim();
       if (!body || !/^#{1,3}\s+\S/m.test(body)) {
-        deps.setStatus(skill.emptyMessage);
+        failSkill(skill.emptyMessage);
         return;
       }
       const appending = Boolean(targetText.trim());
@@ -514,7 +615,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
         !ragContext ||
         !relatedProposalStaysOnContext(cleaned, ragContext)
       ) {
-        deps.setStatus(skill.emptyMessage);
+        failSkill(skill.emptyMessage);
         return;
       }
       pushSuggestion({
@@ -538,7 +639,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
       const body = cleaned.trim();
       const invented = Boolean(body) && !proposedUrlsStayInSource(targetText, body);
       if (!body || invented || extractUrls(body).length === 0) {
-        deps.setStatus(
+        failSkill(
           invented
             ? "L'IA a ajouté une URL absente de la note — section Sources rejetée."
             : skill.emptyMessage,
@@ -566,7 +667,7 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
     if (skill.applyMode === "tags") {
       const tags = parseTagsProposal(cleaned);
       if (!tags.length) {
-        deps.setStatus(skill.emptyMessage);
+        failSkill(skill.emptyMessage);
         return;
       }
       pushSuggestion({
@@ -616,16 +717,16 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
     if (skill.applyMode === "replace") {
       cleaned = repairMarkdownProposal(cleaned);
       if (skill.id === "wikilinks" && !proposedWikilinksStayInVault(targetText, cleaned, otherTitles)) {
-        deps.setStatus("L'IA a inventé un wikilien — proposition rejetée.");
+        failSkill("L'IA a inventé un wikilien — proposition rejetée.");
         return;
       }
       if (!cleaned.trim() || !isGroundedTransform(targetText, cleaned)) {
-        deps.setStatus("L'IA a dérivé du contenu — proposition rejetée. Réessayez.");
+        failSkill("L'IA a dérivé du contenu — proposition rejetée. Réessayez.");
         return;
       }
     } else {
       if (isEmptyLlmAppendix(cleaned) || !isGroundedAppendix(targetText, cleaned)) {
-        deps.setStatus(skill.emptyMessage);
+        failSkill(skill.emptyMessage);
         return;
       }
       if (skill.id === "brief") {
@@ -648,11 +749,14 @@ export async function runSkill(deps: AiOrchestratorDeps, id: SkillId): Promise<v
     });
     deps.setStatus(`${skill.label} prêt — appliquez ou ignorez.`);
   } catch (e) {
-    if (stillCurrentAiRequest(epoch, pathAtStart)) {
-      deps.setStatus(`Erreur IA : ${e}`);
+    if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
+    if (aiStreamWasCancelled()) {
+      deps.setStatus("Requête IA annulée.");
+      return;
     }
+    failSkill(`Erreur IA : ${e}`);
   } finally {
-    endAiRequest();
+    endAiRequest(requestId);
   }
 }
 
@@ -721,8 +825,7 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
     const wantsRag = instructionWantsVaultContext(trimmedInstruction);
     const ragForPrompt = wantsRag
       ? await fetchRagContext(targetText.slice(0, 800), pathAtStart)
-      : { context: "", sources: [] as string[] };
-    beginOllamaStream(requestId);
+      : { context: "", sources: [], sourceRefs: [] };
     const packed = packContentForAi(targetText);
     if (packed.truncated) {
       notify({
@@ -732,15 +835,18 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
         key: "ai-truncate",
       });
     }
-    const result = await invoke<string>("ollama_custom_prompt_stream", {
+    const result = await invokeOllamaStreamCommand(
+      "ollama_custom_prompt_stream",
+      {
+        instruction: trimmedInstruction,
+        content: packed.text,
+        model: deps.activeModel,
+        noteContext: deps.noteContext.trim() || null,
+        ragContext: ragForPrompt.context || null,
+        mode: instructionSkillMode(trimmedInstruction),
+      },
       requestId,
-      instruction: trimmedInstruction,
-      content: packed.text,
-      model: deps.activeModel,
-      noteContext: deps.noteContext.trim() || null,
-      ragContext: ragForPrompt.context || null,
-      mode: instructionSkillMode(trimmedInstruction),
-    });
+    );
 
     if (!stillCurrentAiRequest(epoch, pathAtStart)) return;
 
@@ -751,11 +857,14 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
 
     const proposal = buildAiProposal("custom", targetText, result, trimmedInstruction);
     if (!proposal) {
-      deps.setStatus(
-        result.trim()
-          ? "L'IA a changé de sujet — proposition rejetée. Le contenu source est conservé, réessayez."
-          : "Réponse IA vide — modifiez le prompt ou réessayez.",
-      );
+      const msg = result.trim()
+        ? "L'IA a changé de sujet — proposition rejetée. Le contenu source est conservé, réessayez."
+        : "Réponse IA vide — modifiez le prompt ou réessayez.";
+      reportCompanionFailure(deps, msg, {
+        notePath: pathAtStart,
+        promptHint: trimmedInstruction,
+        retry: { kind: "customPrompt", instruction: trimmedInstruction },
+      });
       return;
     }
 
@@ -768,14 +877,20 @@ export async function runCustomPrompt(deps: AiOrchestratorDeps, instruction: str
       source: "manual",
       notePath: pathAtStart,
       reason: trimmedInstruction,
-      ...(ragForPrompt.sources.length > 0 ? { sources: ragForPrompt.sources } : {}),
+      ...ragExtras(ragForPrompt),
       selection: sel ? { start: sel.start, end: sel.end, text: sel.text } : undefined,
     });
     deps.setStatus("Suggestion custom prête — appliquez ou ignorez.");
   } catch (e) {
-    if (stillCurrentAiRequest(epoch, pathAtStart) && !aiQueue.streamCancelled) {
-      deps.setStatus(`Erreur IA : ${e}`);
+    if (!stillCurrentAiRequest(epoch, pathAtStart) || aiQueue.streamCancelled) {
+      if (aiQueue.streamCancelled) deps.setStatus("Requête IA annulée.");
+      return;
     }
+    reportCompanionFailure(deps, `Erreur IA : ${e}`, {
+      notePath: pathAtStart,
+      promptHint: trimmedInstruction,
+      retry: { kind: "customPrompt", instruction: trimmedInstruction },
+    });
   } finally {
     clearOllamaStream();
     endAiRequest(requestId);
