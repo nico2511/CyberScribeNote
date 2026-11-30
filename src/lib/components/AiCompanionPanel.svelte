@@ -37,6 +37,8 @@
   import AiStatusPill from "$lib/components/AiStatusPill.svelte";
   import { cancelOllamaStream } from "$lib/app/ollamaStream";
   import type { ApplyDestination } from "$lib/ai/proposalDestinations";
+  import type { ApplySuggestionOptions } from "$lib/app/applySuggestion";
+  import { ambiguousSelectionFor } from "$lib/stores/aiQueue.svelte";
   import {
     canReviseSuggestion,
     revisionBadgeLabel,
@@ -63,7 +65,8 @@
     /** Contexte optionnel pour proposer un plan multi-skills à côté du prompt. */
     skillRouteContext?: Omit<SkillRouteInput, "text">;
     onSkillPlan?: (ids: SkillId[]) => void;
-    onApply: (id: string, destination?: ApplyDestination) => void;
+    onApply: (id: string, destination?: ApplyDestination, options?: ApplySuggestionOptions) => void;
+    onOccurrenceHighlight?: (range: { start: number; end: number } | null) => void;
     onApplyPlan?: (planId: string) => void;
     onAdjust?: (id: string, instruction: string) => void | Promise<void>;
     onDismiss: (id: string) => void;
@@ -112,6 +115,7 @@
     skillRouteContext = undefined,
     onSkillPlan,
     onApply,
+    onOccurrenceHighlight,
     onApplyPlan,
     onAdjust,
     onDismiss,
@@ -391,6 +395,23 @@
   function applyWithDestination(id: string, destination: ApplyDestination) {
     closeApplyMenu();
     onApply(id, destination);
+  }
+
+  function occurrenceOrdinal(index: number): string {
+    const n = index + 1;
+    return n === 1 ? "1re occurrence" : `${n}e occurrence`;
+  }
+
+  function occurrenceSummary(
+    occ: import("$lib/ai/selectionRebase").SelectionOccurrence,
+  ): string {
+    const parts = [occ.previewBefore, occ.match, occ.previewAfter].filter(Boolean);
+    return parts.join(" ").trim() || occ.match;
+  }
+
+  function applyAtOccurrence(id: string, index: number) {
+    onOccurrenceHighlight?.(null);
+    onApply(id, undefined, { occurrenceIndex: index });
   }
 
   function openAdjust(id: string) {
@@ -786,6 +807,39 @@
             <SuggestionDiff originalText={s.originalText} proposedText={s.proposedText} />
           {:else}
             <p class="mb-2 text-[11px] text-danger">Proposition vide — relance ou ignore.</p>
+          {/if}
+          {#if ambiguousSelectionFor(s.id)}
+            {@const pick = ambiguousSelectionFor(s.id)!}
+            <div
+              class="mb-2 space-y-1.5 rounded-lg border border-accent-blue/45 bg-accent-blue/10 px-2 py-1.5"
+              role="group"
+              aria-label="Choix de l'occurrence du passage"
+            >
+              <p class="text-[11px] font-semibold leading-snug text-accent-blue-text">
+                Passage trouvé à {pick.occurrences.length} endroits — choisis où appliquer :
+              </p>
+              {#each pick.occurrences as occ (occ.index)}
+                <button
+                  type="button"
+                  class="block w-full rounded-lg border px-2 py-1.5 text-left text-[11px] leading-snug transition-colors {pick.recommendedIndex ===
+                  occ.index
+                    ? 'border-accent-mint bg-accent-mint/20 text-text'
+                    : 'border-border bg-surface hover:bg-surface-muted text-text'}"
+                  onmouseenter={() =>
+                    onOccurrenceHighlight?.({ start: occ.start, end: occ.end })}
+                  onmouseleave={() => onOccurrenceHighlight?.(null)}
+                  onclick={() => applyAtOccurrence(s.id, occ.index)}
+                >
+                  <span class="font-semibold text-accent-lavender-text">
+                    {occurrenceOrdinal(occ.index)} (l. {occ.lineNumber})
+                  </span>
+                  {#if pick.recommendedIndex === occ.index}
+                    <span class="ml-1 text-[11px] text-accent-mint">· le plus proche</span>
+                  {/if}
+                  <span class="mt-0.5 block text-text-muted">{occurrenceSummary(occ)}</span>
+                </button>
+              {/each}
+            </div>
           {/if}
           {#if adjustSuggestionId === s.id}
             <div class="mb-2 space-y-1">

@@ -111,7 +111,7 @@ export function pickUniquePlainRange(
   return null;
 }
 
-function expandRangeWithInlineDelimiters(
+export function expandPlainRangeInMarkdown(
   content: string,
   range: { start: number; end: number },
 ): { start: number; end: number } {
@@ -133,5 +133,5 @@ export function locatePlainTextInMarkdown(
 ): { start: number; end: number } | null {
   const ranges = findPlainTextRangesInMarkdown(content, plain);
   if (ranges.length !== 1) return null;
-  return expandRangeWithInlineDelimiters(content, ranges[0]);
+  return expandPlainRangeInMarkdown(content, ranges[0]);
 }

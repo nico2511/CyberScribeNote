@@ -1,4 +1,5 @@
 import { withParagraphAnchor } from "$lib/ai/suggestionAnchors";
+import type { SelectionOccurrence } from "$lib/ai/selectionRebase";
 import type { AiCompanionIssue, AiSuggestion } from "$lib/types";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 
@@ -12,7 +13,16 @@ export const aiQueue = $state({
   streamCancelled: false,
   streamPreviewDone: false,
   companionIssues: [] as AiCompanionIssue[],
+  ambiguousSelections: {} as Record<
+    string,
+    { occurrences: SelectionOccurrence[]; recommendedIndex?: number }
+  >,
 });
+
+export type AmbiguousSelectionPick = {
+  occurrences: SelectionOccurrence[];
+  recommendedIndex?: number;
+};
 
 let aiQuietUntil = 0;
 let aiBusyDepth = 0;
@@ -74,7 +84,23 @@ export function pushSuggestion(
 }
 
 export function dismissSuggestion(id: string): void {
+  clearAmbiguousSelection(id);
   aiQueue.aiSuggestions = aiQueue.aiSuggestions.filter((s) => s.id !== id);
+}
+
+export function setAmbiguousSelection(id: string, pick: AmbiguousSelectionPick): void {
+  aiQueue.ambiguousSelections = { ...aiQueue.ambiguousSelections, [id]: pick };
+}
+
+export function clearAmbiguousSelection(id: string): void {
+  if (!aiQueue.ambiguousSelections[id]) return;
+  const next = { ...aiQueue.ambiguousSelections };
+  delete next[id];
+  aiQueue.ambiguousSelections = next;
+}
+
+export function ambiguousSelectionFor(id: string): AmbiguousSelectionPick | null {
+  return aiQueue.ambiguousSelections[id] ?? null;
 }
 
 export function updateSuggestion(
@@ -150,6 +176,7 @@ export function stillCurrentAiRequest(epoch: number, pathAtStart: string | null)
 export function resetAiQueue(): void {
   aiQueue.aiSuggestions = [];
   aiQueue.companionIssues = [];
+  aiQueue.ambiguousSelections = {};
   aiQueue.aiLoading = false;
   aiQueue.proactiveLoading = false;
   aiQueue.activeRequestId = null;

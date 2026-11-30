@@ -78,6 +78,7 @@
     applySuggestion as applyAiSuggestion,
     applyPlanSuggestions,
     type ApplyDestination,
+    type ApplySuggestionOptions,
   } from "$lib/app/applySuggestion";
   import { aiStreamWasCancelled } from "$lib/app/aiStreamRequest";
   import { processVoiceTranscript } from "$lib/app/voiceTranscriptHandler";
@@ -212,7 +213,10 @@
       ? `sélection (${editorSelection.text.length} car.)`
       : "note entière",
   );
-  let editorHighlight = $derived(editorHighlightFromSuggestions());
+  let occurrenceEditorHighlight = $state<{ start: number; end: number } | null>(null);
+  let editorHighlight = $derived(
+    occurrenceEditorHighlight ?? editorHighlightFromSuggestions(),
+  );
 
   const voiceCrash: VoiceCrashState = { restarts: 0, windowStart: 0 };
   let noteScanTimer: ReturnType<typeof setTimeout> | null = null;
@@ -755,10 +759,15 @@
     }, delayMs);
   }
 
-  function applySuggestion(id: string, destination?: ApplyDestination) {
+  function applySuggestion(
+    id: string,
+    destination?: ApplyDestination,
+    options?: ApplySuggestionOptions,
+  ) {
     const row = suggestionsForActiveNote(noteSession.selectedPath).find((s) => s.id === id);
-    applyAiSuggestion(applySuggestionDeps(), id, destination);
-    if (row) {
+    const ok = applyAiSuggestion(applySuggestionDeps(), id, destination, options);
+    if (ok && row) {
+      occurrenceEditorHighlight = null;
       recordAiHistory("applied", {
         targetLabel: row.label,
         notePath: noteSession.selectedPath,
@@ -766,6 +775,10 @@
         fullText: row.proposedText,
       });
     }
+  }
+
+  function handleOccurrenceHighlight(range: { start: number; end: number } | null) {
+    occurrenceEditorHighlight = range;
   }
 
   function applySuggestionPlan(planId: string) {
@@ -1148,6 +1161,7 @@
           activeModel={activeModel}
           {effectiveNumCtx}
           onApply={applySuggestion}
+          onOccurrenceHighlight={handleOccurrenceHighlight}
           onApplyPlan={applySuggestionPlan}
           onAdjust={handleSuggestionAdjust}
           onDismiss={dismissSuggestionWithHistory}

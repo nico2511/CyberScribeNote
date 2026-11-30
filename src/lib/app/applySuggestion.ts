@@ -5,17 +5,23 @@ import {
   resolveLinkedNoteStem,
   type ApplyDestination,
 } from "$lib/ai/proposalDestinations";
-import { rebaseSelectionInContent } from "$lib/ai/selectionRebase";
+import {
+  resolveSelectionInDocument,
+  type ResolveSelectionOptions,
+  type SelectionOccurrence,
+} from "$lib/ai/selectionRebase";
 import { parseTagsProposal } from "$lib/ai/skills";
 import { repairCorruptedWikilinkMarkdown, mergeBodyMarkdown } from "$lib/markdown/bridge";
-import { findPlainTextRangesInMarkdown, locatePlainTextInMarkdown } from "$lib/markdown/plainRange";
-import { locateSelectionInContent } from "$lib/note/caret";
 import { noteBody, setFrontmatterTags } from "$lib/note/frontmatter";
 import { createNote } from "$lib/stores/vaultStore.svelte";
 import { parentPath } from "$lib/vault/tree";
 import { replaceTextRange } from "$lib/voice/commands";
 import { invoke } from "$lib/tauri/api";
-import { aiQueue } from "$lib/stores/aiQueue.svelte";
+import {
+  aiQueue,
+  clearAmbiguousSelection,
+  setAmbiguousSelection,
+} from "$lib/stores/aiQueue.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 import { notify } from "$lib/stores/notifications";
 import type { BuddyTip } from "$lib/ai/scribeBuddy";
@@ -34,9 +40,11 @@ export type ApplySuggestionDeps = {
   onOpenNote?: (path: string) => void | Promise<void>;
 };
 
+export type { SelectionOccurrence };
+
 export type { ApplyDestination };
 
-export type ApplySuggestionOptions = {
+export type ApplySuggestionOptions = ResolveSelectionOptions & {
   suppressNotify?: boolean;
   suppressBuddy?: boolean;
   suppressStatus?: boolean;
@@ -46,75 +54,33 @@ export type ApplyPlanResult =
   | { ok: true; appliedCount: number }
   | { ok: false; appliedCount: number; blockedStep?: number; message: string };
 
-function countOccurrences(haystack: string, needle: string): number {
-  if (!needle) return 0;
-  let count = 0;
-  let pos = 0;
-  while (true) {
-    const idx = haystack.indexOf(needle, pos);
-    if (idx < 0) break;
-    count++;
-    pos = idx + Math.max(1, needle.length);
-  }
-  return count;
-}
-
 /** Retrouve la plage à remplacer, ou null si introuvable / ambigu. */
 export function resolveSelectionRange(
   content: string,
   selection: { start: number; end: number; text: string },
+  options?: ResolveSelectionOptions,
 ): { start: number; end: number } | null {
-  const { text, start, end } = selection;
-  if (!text) return null;
-
-  if (start >= 0 && end <= content.length && content.slice(start, end) === text) {
-    const plainAtOffset = findPlainTextRangesInMarkdown(content, text);
-    if (plainAtOffset.length > 1) return null;
-    if (plainAtOffset.length === 1) {
-      return locatePlainTextInMarkdown(content, text, start);
-    }
-    return { start, end };
-  }
-
-  if (countOccurrences(content, text) > 1) {
-    return null;
-  }
-
-  const located = locateSelectionInContent(content, selection);
-  if (located && content.slice(located.start, located.end) === text) {
-    const plainFromLocate = findPlainTextRangesInMarkdown(content, text);
-    if (plainFromLocate.length > 1) return null;
-    if (plainFromLocate.length === 1) {
-      return locatePlainTextInMarkdown(content, text, start);
-    }
-    return located;
-  }
-
-  const markdownRanges = findPlainTextRangesInMarkdown(content, text);
-  if (markdownRanges.length > 1) return null;
-  if (markdownRanges.length === 1) {
-    return locatePlainTextInMarkdown(content, text, start);
-  }
-
-  if (countOccurrences(content, text) === 1) {
-    if (markdownRanges.length === 1) {
-      return locatePlainTextInMarkdown(content, text, start);
-    }
-    const idx = content.indexOf(text);
-    return { start: idx, end: idx + text.length };
-  }
-
-  return null;
+  const result = resolveSelectionInDocument(content, selection, undefined, options);
+  return result.status === "resolved" ? result.range : null;
 }
 
 export function resolveSelectionRangeWithRebase(
   content: string,
   selection: { start: number; end: number; text: string },
   paragraphAnchor?: string,
+  options?: ResolveSelectionOptions,
 ): { start: number; end: number } | null {
-  const direct = resolveSelectionRange(content, selection);
-  if (direct) return direct;
-  return rebaseSelectionInContent(content, selection, paragraphAnchor);
+  const result = resolveSelectionInDocument(content, selection, paragraphAnchor, options);
+  return result.status === "resolved" ? result.range : null;
+}
+
+export function resolveSelectionWithStatus(
+  content: string,
+  selection: { start: number; end: number; text: string },
+  paragraphAnchor?: string,
+  options?: ResolveSelectionOptions,
+) {
+  return resolveSelectionInDocument(content, selection, paragraphAnchor, options);
 }
 
 export function contentStillMatchesOriginal(content: string, originalText: string): boolean {
@@ -168,13 +134,13 @@ export function simulateVirtualApply(
   }
 
   if (suggestion.selection) {
-    const range = resolveSelectionRangeWithRebase(
+    const resolved = resolveSelectionInDocument(
       content,
       suggestion.selection,
       suggestion.paragraphAnchor,
     );
-    if (!range) return null;
-    return replaceTextRange(content, range.start, range.end, suggestion.proposedText);
+    if (resolved.status !== "resolved") return null;
+    return replaceTextRange(content, resolved.range.start, resolved.range.end, suggestion.proposedText);
   }
 
   if (
@@ -479,25 +445,40 @@ export function applySuggestion(
     deps.setEditorCursor(noteSession.content.length + block.length);
     deps.onContentChange(noteSession.content + block);
   } else if (suggestion.selection) {
-    const range = resolveSelectionRangeWithRebase(
+    const resolved = resolveSelectionInDocument(
       noteSession.content,
       suggestion.selection,
       suggestion.paragraphAnchor,
+      options,
     );
-    if (!range) {
+    if (resolved.status === "ambiguous") {
+      setAmbiguousSelection(suggestion.id, {
+        occurrences: resolved.occurrences,
+        recommendedIndex: resolved.recommendedIndex,
+      });
+      if (!options?.suppressStatus) {
+        deps.setStatus(
+          `Passage trouvé à ${resolved.occurrences.length} endroits — choisis où appliquer.`,
+        );
+      }
+      return false;
+    }
+    if (resolved.status !== "resolved") {
+      clearAmbiguousSelection(suggestion.id);
       refuseApply(
         deps,
-        "Passage introuvable ou ambigu dans la note — la suggestion n'a pas été appliquée.",
+        "Passage introuvable dans la note — la suggestion n'a pas été appliquée.",
         "Sélection",
         options,
       );
       return false;
     }
+    clearAmbiguousSelection(suggestion.id);
     const proposed = suggestion.proposedText;
     deps.onContentChange(
-      replaceTextRange(noteSession.content, range.start, range.end, proposed),
+      replaceTextRange(noteSession.content, resolved.range.start, resolved.range.end, proposed),
     );
-    deps.setEditorCursor(range.start + proposed.length);
+    deps.setEditorCursor(resolved.range.start + proposed.length);
   } else if (
     suggestion.action === "translate" ||
     suggestion.action === "reformulate" ||
@@ -530,6 +511,7 @@ export function applySuggestion(
     deps.setEditorCursor(Math.min(suggestion.proposedText.length, noteSession.content.length));
   }
 
+  clearAmbiguousSelection(id);
   aiQueue.aiSuggestions = aiQueue.aiSuggestions.filter((s) => s.id !== id);
   if (deps.buddyEnabled && !options?.suppressBuddy) {
     deps.onBuddyApplied({
