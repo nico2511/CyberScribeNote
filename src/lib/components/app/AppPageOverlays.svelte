@@ -7,7 +7,7 @@
   import WelcomeSplash from "$lib/components/WelcomeSplash.svelte";
   import SetupWizard from "$lib/components/SetupWizard.svelte";
   import NoteHistoryPanel from "$lib/components/NoteHistoryPanel.svelte";
-  import type { AiSuggestion, OllamaStatus, VoiceStatus } from "$lib/types";
+  import type { AiCompanionIssue, AiCompanionRetryContext, AiSuggestion, OllamaStatus, VoiceStatus } from "$lib/types";
   import type { BuddyAction, BuddyMood } from "$lib/ai/scribeBuddy";
   import type { SkillId } from "$lib/ai/skills";
   import type { SkillRouteInput } from "$lib/ai/skillRouter";
@@ -61,6 +61,10 @@
     onApplySuggestion: (id: string) => void;
     onDismissSuggestion: (id: string) => void;
     onDismissAllSuggestions: () => void;
+    companionIssues: AiCompanionIssue[];
+    onDismissCompanionIssue: (id: string) => void;
+    onRetryCompanionIssue: (ctx: AiCompanionRetryContext) => void | Promise<void>;
+    onOpenRagSource: (query: string) => void;
     onCompanionClose: () => void;
     onCustomPromptFocusChange: (focused: boolean) => void;
     onDictationToPromptConsumed: () => void;
@@ -123,6 +127,10 @@
     onApplySuggestion,
     onDismissSuggestion,
     onDismissAllSuggestions,
+    companionIssues,
+    onDismissCompanionIssue,
+    onRetryCompanionIssue,
+    onOpenRagSource,
     onCompanionClose,
     onCustomPromptFocusChange,
     onDictationToPromptConsumed,
@@ -197,6 +205,10 @@
   onApply={onApplySuggestion}
   onDismiss={onDismissSuggestion}
   onDismissAll={onDismissAllSuggestions}
+  {companionIssues}
+  onDismissIssue={onDismissCompanionIssue}
+  onRetryIssue={onRetryCompanionIssue}
+  {onOpenRagSource}
   onClose={onCompanionClose}
   {onCustomPromptFocusChange}
   {dictationToPrompt}

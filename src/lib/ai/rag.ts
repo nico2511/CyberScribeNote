@@ -1,15 +1,16 @@
 import { invoke } from "$lib/tauri/api";
 import { notify } from "$lib/stores/notifications";
-import type { RagHit } from "$lib/types";
+import type { RagHit, RagSourceRef } from "$lib/types";
 
 export type { RagHit, RagStatus } from "$lib/types";
 
 export interface RagFetchResult {
   context: string;
   sources: string[];
+  sourceRefs: RagSourceRef[];
 }
 
-const EMPTY_RAG: RagFetchResult = { context: "", sources: [] };
+const EMPTY_RAG: RagFetchResult = { context: "", sources: [], sourceRefs: [] };
 
 /** Erreurs attendues : pas d'index, requête trop courte, aucun extrait utile. */
 export function isBenignRagError(message: string): boolean {
@@ -29,10 +30,13 @@ function formatRagContext(hits: RagHit[]): RagFetchResult {
   const lines = hits.map(
     (h, i) => `[${i + 1}] ${h.title} (${h.path})\n${h.text.trim()}`,
   );
+  const sourceRefs: RagSourceRef[] = hits.map((h) => ({
+    title: (h.title.trim() || h.path).trim(),
+    path: h.path,
+    excerpt: h.text.trim().slice(0, 160),
+  }));
   const sources = [
-    ...new Set(
-      hits.map((h) => (h.title.trim() || h.path).trim()).filter(Boolean),
-    ),
+    ...new Set(sourceRefs.map((r) => r.title).filter(Boolean)),
   ];
   return {
     context:
@@ -41,6 +45,7 @@ function formatRagContext(hits: RagHit[]): RagFetchResult {
       "Pour une simple réécriture, ignore ce bloc.\n\n" +
       lines.join("\n\n"),
     sources,
+    sourceRefs,
   };
 }
 

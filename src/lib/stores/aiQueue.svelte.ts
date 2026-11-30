@@ -1,4 +1,4 @@
-import type { AiSuggestion } from "$lib/types";
+import type { AiCompanionIssue, AiSuggestion } from "$lib/types";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 
 export const aiQueue = $state({
@@ -10,6 +10,7 @@ export const aiQueue = $state({
   streamPreview: "",
   streamCancelled: false,
   streamPreviewDone: false,
+  companionIssues: [] as AiCompanionIssue[],
 });
 
 let aiQuietUntil = 0;
@@ -68,6 +69,35 @@ export function dismissSuggestion(id: string): void {
   aiQueue.aiSuggestions = aiQueue.aiSuggestions.filter((s) => s.id !== id);
 }
 
+const COMPANION_ISSUE_MAX = 8;
+
+export function pushCompanionIssue(issue: Omit<AiCompanionIssue, "id"> & { id?: string }): void {
+  const entry: AiCompanionIssue = {
+    id: issue.id ?? crypto.randomUUID(),
+    ...issue,
+  };
+  const path = entry.notePath ?? noteSession.selectedPath ?? undefined;
+  aiQueue.companionIssues = [
+    { ...entry, notePath: path },
+    ...aiQueue.companionIssues.filter((i) => !i.notePath || i.notePath === path),
+  ].slice(0, COMPANION_ISSUE_MAX);
+  aiQueue.companionOpen = true;
+}
+
+export function dismissCompanionIssue(id: string): void {
+  aiQueue.companionIssues = aiQueue.companionIssues.filter((i) => i.id !== id);
+}
+
+export function clearCompanionIssuesForNote(path: string | null): void {
+  if (!path) {
+    aiQueue.companionIssues = [];
+    return;
+  }
+  aiQueue.companionIssues = aiQueue.companionIssues.filter(
+    (i) => i.notePath && i.notePath !== path,
+  );
+}
+
 export function clearSuggestionsForNote(path: string | null): void {
   if (!path) {
     aiQueue.aiSuggestions = [];
@@ -102,6 +132,7 @@ export function stillCurrentAiRequest(epoch: number, pathAtStart: string | null)
 
 export function resetAiQueue(): void {
   aiQueue.aiSuggestions = [];
+  aiQueue.companionIssues = [];
   aiQueue.aiLoading = false;
   aiQueue.proactiveLoading = false;
   aiQueue.activeRequestId = null;
