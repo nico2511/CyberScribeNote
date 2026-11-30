@@ -19,7 +19,7 @@ import { aiQueue } from "$lib/stores/aiQueue.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 import { notify } from "$lib/stores/notifications";
 import type { BuddyTip } from "$lib/ai/scribeBuddy";
-import type { VaultEntry } from "$lib/types";
+import type { AiSuggestion, VaultEntry } from "$lib/types";
 
 export type ApplySuggestionDeps = {
   onContentChange: (next: string) => void;
@@ -35,6 +35,16 @@ export type ApplySuggestionDeps = {
 };
 
 export type { ApplyDestination };
+
+export type ApplySuggestionOptions = {
+  suppressNotify?: boolean;
+  suppressBuddy?: boolean;
+  suppressStatus?: boolean;
+};
+
+export type ApplyPlanResult =
+  | { ok: true; appliedCount: number }
+  | { ok: false; appliedCount: number; blockedStep?: number; message: string };
 
 function countOccurrences(haystack: string, needle: string): number {
   if (!needle) return 0;
@@ -113,9 +123,148 @@ export function contentStillMatchesOriginal(content: string, originalText: strin
   return noteBody(content) === originalText;
 }
 
-function refuseApply(deps: ApplySuggestionDeps, message: string, title = "Suggestion") {
-  deps.setStatus(message);
-  notify({ kind: "warning", title, message, key: "apply-suggestion" });
+function refuseApply(
+  deps: ApplySuggestionDeps,
+  message: string,
+  title = "Suggestion",
+  options?: ApplySuggestionOptions,
+) {
+  if (!options?.suppressStatus) deps.setStatus(message);
+  if (!options?.suppressNotify) {
+    notify({ kind: "warning", title, message, key: "apply-suggestion" });
+  }
+}
+
+/** Applique virtuellement une proposition sur un contenu (chaînage de plan). */
+export function simulateVirtualApply(
+  content: string,
+  suggestion: AiSuggestion,
+  destination?: ApplyDestination,
+): string | null {
+  const mode = destination ?? defaultApplyDestination(suggestion);
+  if (mode === "linked-note" || mode === "caret") return null;
+
+  if (suggestion.applyMode === "tags" || suggestion.skillId === "tags") {
+    if (!contentStillMatchesOriginal(content, suggestion.originalText)) return null;
+    const tags = parseTagsProposal(suggestion.proposedText);
+    if (!tags.length) return null;
+    return setFrontmatterTags(content, tags);
+  }
+
+  const defaultMode = defaultApplyDestination(suggestion);
+  const useAppend =
+    mode === "append" ||
+    (mode !== "replace" &&
+      mode !== "caret" &&
+      (suggestion.applyMode === "append" ||
+        suggestion.action === "summarize" ||
+        defaultMode === "append"));
+  if (useAppend) {
+    const raw = repairCorruptedWikilinkMarkdown(suggestion.proposedText.trim());
+    const block = /^##\s+/.test(raw)
+      ? `\n\n---\n\n${raw}\n`
+      : formatSummaryAppendix(raw, suggestion.label || "Résumé");
+    return content + block;
+  }
+
+  if (suggestion.selection) {
+    const range = resolveSelectionRangeWithRebase(
+      content,
+      suggestion.selection,
+      suggestion.paragraphAnchor,
+    );
+    if (!range) return null;
+    return replaceTextRange(content, range.start, range.end, suggestion.proposedText);
+  }
+
+  if (
+    suggestion.action === "translate" ||
+    suggestion.action === "reformulate" ||
+    suggestion.action === "correct" ||
+    suggestion.action === "custom"
+  ) {
+    if (!contentStillMatchesOriginal(content, suggestion.originalText)) return null;
+    return mergeBodyMarkdown(content, suggestion.proposedText.trim() + "\n");
+  }
+
+  if (!contentStillMatchesOriginal(content, suggestion.originalText)) return null;
+  return suggestion.proposedText;
+}
+
+export function planSuggestionsForNote(
+  planId: string,
+  notePath: string | null,
+): AiSuggestion[] {
+  return aiQueue.aiSuggestions
+    .filter((s) => s.planId === planId && (!notePath || !s.notePath || s.notePath === notePath))
+    .sort((a, b) => (a.planStepIndex ?? 0) - (b.planStepIndex ?? 0));
+}
+
+export function applyPlanSuggestions(
+  deps: ApplySuggestionDeps,
+  planId: string,
+): ApplyPlanResult {
+  const notePath = noteSession.selectedPath;
+  const steps = planSuggestionsForNote(planId, notePath).filter((s) => s.proposedText.trim());
+  if (steps.length < 2) {
+    return { ok: false, appliedCount: 0, message: "Plan incomplet — aucune application groupée." };
+  }
+
+  const undoPath = notePath;
+  const undoContent = noteSession.content;
+  const silent: ApplySuggestionOptions = {
+    suppressNotify: true,
+    suppressBuddy: true,
+    suppressStatus: true,
+  };
+  let applied = 0;
+
+  for (const step of steps) {
+    const ok = applySuggestion(deps, step.id, undefined, silent);
+    if (!ok) {
+      if (applied > 0 && undoPath && noteSession.selectedPath === undoPath) {
+        deps.onContentChange(undoContent);
+      }
+      const total = step.planStepCount ?? steps.length;
+      const idx = step.planStepIndex;
+      const message = idx
+        ? `Étape ${idx}/${total} bloquée — la note ne correspond plus à cette proposition.`
+        : "Application du plan interrompue — conflit sur une étape.";
+      notify({
+        kind: "warning",
+        title: "Plan",
+        message,
+        key: "apply-plan-blocked",
+      });
+      return {
+        ok: false,
+        appliedCount: applied,
+        blockedStep: idx,
+        message,
+      };
+    }
+    applied += 1;
+  }
+
+  deps.setStatus(`Plan appliqué (${applied} étapes).`);
+  notify({
+    kind: "success",
+    title: "Plan appliqué",
+    message: `${applied} étape${applied === 1 ? "" : "s"} enregistrée${applied === 1 ? "" : "s"} sur la note.`,
+    key: "plan-applied-undo",
+    durationMs: 10000,
+    actions: [
+      {
+        label: "Annuler",
+        onClick: () => {
+          if (undoPath && noteSession.selectedPath === undoPath) {
+            deps.onContentChange(undoContent);
+          }
+        },
+      },
+    ],
+  });
+  return { ok: true, appliedCount: applied };
 }
 
 async function applyToLinkedNote(
@@ -202,6 +351,7 @@ export function applySuggestion(
   deps: ApplySuggestionDeps,
   id: string,
   destination?: ApplyDestination,
+  options?: ApplySuggestionOptions,
 ): boolean {
   const suggestion = aiQueue.aiSuggestions.find((s) => s.id === id);
   if (!suggestion) return false;
@@ -239,6 +389,7 @@ export function applySuggestion(
         deps,
         "La note a changé depuis la proposition de tags — appliquez à nouveau si besoin.",
         "Tags",
+        options,
       );
       return false;
     }
@@ -249,7 +400,7 @@ export function applySuggestion(
     }
     deps.onContentChange(setFrontmatterTags(noteSession.content, tags));
     aiQueue.aiSuggestions = aiQueue.aiSuggestions.filter((s) => s.id !== id);
-    if (deps.buddyEnabled) {
+    if (deps.buddyEnabled && !options?.suppressBuddy) {
       deps.onBuddyApplied({
         id: "applied",
         mood: "ok",
@@ -258,53 +409,57 @@ export function applySuggestion(
       });
       setTimeout(() => deps.refreshBuddyTip(), 1800);
     }
-    deps.setStatus("Tags appliqués au frontmatter.");
-    notify({
-      kind: "success",
-      title: "Suggestion appliquée",
-      message: "Tags appliqués au frontmatter.",
-      key: "suggestion-applied-undo",
-      durationMs: 8000,
-      actions: [
-        {
-          label: "Annuler",
-          onClick: () => {
-            if (undoPath && noteSession.selectedPath === undoPath) {
-              deps.onContentChange(undoContent);
-            }
+    if (!options?.suppressStatus) deps.setStatus("Tags appliqués au frontmatter.");
+    if (!options?.suppressNotify) {
+      notify({
+        kind: "success",
+        title: "Suggestion appliquée",
+        message: "Tags appliqués au frontmatter.",
+        key: "suggestion-applied-undo",
+        durationMs: 8000,
+        actions: [
+          {
+            label: "Annuler",
+            onClick: () => {
+              if (undoPath && noteSession.selectedPath === undoPath) {
+                deps.onContentChange(undoContent);
+              }
+            },
           },
-        },
-      ],
-    });
+        ],
+      });
+    }
     return true;
   }
 
   if (mode === "caret") {
     const piece = repairCorruptedWikilinkMarkdown(suggestion.proposedText.trim());
     if (!piece) {
-      refuseApply(deps, "Proposition vide — rien à insérer.");
+      refuseApply(deps, "Proposition vide — rien à insérer.", "Suggestion", options);
       return false;
     }
     insertAtCaret(deps, piece);
     aiQueue.aiSuggestions = aiQueue.aiSuggestions.filter((s) => s.id !== id);
-    deps.setStatus("Proposition insérée au curseur.");
-    notify({
-      kind: "success",
-      title: "Suggestion appliquée",
-      message: "Texte inséré au curseur.",
-      key: "suggestion-applied-undo",
-      durationMs: 8000,
-      actions: [
-        {
-          label: "Annuler",
-          onClick: () => {
-            if (undoPath && noteSession.selectedPath === undoPath) {
-              deps.onContentChange(undoContent);
-            }
+    if (!options?.suppressStatus) deps.setStatus("Proposition insérée au curseur.");
+    if (!options?.suppressNotify) {
+      notify({
+        kind: "success",
+        title: "Suggestion appliquée",
+        message: "Texte inséré au curseur.",
+        key: "suggestion-applied-undo",
+        durationMs: 8000,
+        actions: [
+          {
+            label: "Annuler",
+            onClick: () => {
+              if (undoPath && noteSession.selectedPath === undoPath) {
+                deps.onContentChange(undoContent);
+              }
+            },
           },
-        },
-      ],
-    });
+        ],
+      });
+    }
     return true;
   }
 
@@ -334,6 +489,7 @@ export function applySuggestion(
         deps,
         "Passage introuvable ou ambigu dans la note — la suggestion n'a pas été appliquée.",
         "Sélection",
+        options,
       );
       return false;
     }
@@ -353,6 +509,7 @@ export function applySuggestion(
         deps,
         "La note a été modifiée depuis la proposition — relancez l'action ou appliquez à nouveau.",
         suggestion.label || "Suggestion",
+        options,
       );
       return false;
     }
@@ -365,6 +522,7 @@ export function applySuggestion(
         deps,
         "La note a été modifiée depuis la proposition — relancez l'action ou appliquez à nouveau.",
         suggestion.label || "Suggestion",
+        options,
       );
       return false;
     }
@@ -373,7 +531,7 @@ export function applySuggestion(
   }
 
   aiQueue.aiSuggestions = aiQueue.aiSuggestions.filter((s) => s.id !== id);
-  if (deps.buddyEnabled) {
+  if (deps.buddyEnabled && !options?.suppressBuddy) {
     deps.onBuddyApplied({
       id: "applied",
       mood: "ok",
@@ -382,28 +540,32 @@ export function applySuggestion(
     });
     setTimeout(() => deps.refreshBuddyTip(), 1800);
   }
-  deps.setStatus(
-    suggestion.action === "summarize" ? "Résumé ajouté en fin de note." : "Suggestion appliquée.",
-  );
-  notify({
-    kind: "success",
-    title: "Suggestion appliquée",
-    message:
-      suggestion.action === "summarize"
-        ? "Résumé ajouté en fin de note."
-        : "Modification enregistrée sur la note.",
-    key: "suggestion-applied-undo",
-    durationMs: 8000,
-    actions: [
-      {
-        label: "Annuler",
-        onClick: () => {
-          if (undoPath && noteSession.selectedPath === undoPath) {
-            deps.onContentChange(undoContent);
-          }
+  if (!options?.suppressStatus) {
+    deps.setStatus(
+      suggestion.action === "summarize" ? "Résumé ajouté en fin de note." : "Suggestion appliquée.",
+    );
+  }
+  if (!options?.suppressNotify) {
+    notify({
+      kind: "success",
+      title: "Suggestion appliquée",
+      message:
+        suggestion.action === "summarize"
+          ? "Résumé ajouté en fin de note."
+          : "Modification enregistrée sur la note.",
+      key: "suggestion-applied-undo",
+      durationMs: 8000,
+      actions: [
+        {
+          label: "Annuler",
+          onClick: () => {
+            if (undoPath && noteSession.selectedPath === undoPath) {
+              deps.onContentChange(undoContent);
+            }
+          },
         },
-      },
-    ],
-  });
+      ],
+    });
+  }
   return true;
 }
