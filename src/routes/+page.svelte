@@ -124,6 +124,7 @@
     dismissCompanionIssue,
     editorHighlightFromSuggestions,
     resetAiQueue,
+    focusCompanionProposals,
   } from "$lib/stores/aiQueue.svelte";
   import {
     ollamaSession,
@@ -141,6 +142,7 @@
     runSkill,
     runCustomPrompt,
     runSuggestionAdjustment,
+    askScribeOnVault,
     aiOrchestratorDepsFromPage,
   } from "$lib/app/aiOrchestrator";
   import { createAutoClearStatusSetter } from "$lib/app/statusMessageAutoClear";
@@ -693,7 +695,11 @@
   async function handleCompanionIssueRetry(ctx: AiCompanionRetryContext) {
     if (ctx.kind === "aiAction") await runAiAction(aiDeps(), ctx.request);
     else if (ctx.kind === "skill") await runSkill(aiDeps(), ctx.skillId);
-    else await runCustomPrompt(aiDeps(), ctx.instruction);
+    else if (ctx.kind === "vaultAsk") {
+      await askScribeOnVault(aiDeps(), ctx.query, ctx.candidates, async (path) =>
+        invoke<string>("read_note", { relativePath: path }),
+      );
+    } else await runCustomPrompt(aiDeps(), ctx.instruction);
   }
 
   function handleOpenRagSource(query: string) {
@@ -873,6 +879,22 @@
   async function selectFromSearch(path: string) {
     closeSearchPanel();
     await loadNote(path);
+  }
+
+  async function handleSearchAskScribe() {
+    const query = searchSession.query.trim();
+    const candidates = searchSession.results.map((r) => ({
+      path: r.path,
+      title: r.title,
+      snippet: r.snippet,
+    }));
+    if (!query || !candidates.length) return;
+    closeSearchPanel();
+    setCompanionOpen(true);
+    focusCompanionProposals();
+    await askScribeOnVault(aiDeps(), query, candidates, async (path) =>
+      invoke<string>("read_note", { relativePath: path }),
+    );
   }
 
   function handleProactiveToggle(enabled: boolean) {
@@ -1217,6 +1239,8 @@
   onSearchSelect={selectFromSearch}
   onSearchClose={closeSearchPanel}
   onSearchToggleMode={toggleSearchMode}
+  onSearchAskScribe={handleSearchAskScribe}
+  searchOllamaAvailable={ollamaSession.status.available}
   {settingsOpen}
   vaultPath={vaultStore.vaultPath}
   onSettingsClose={closeSettings}

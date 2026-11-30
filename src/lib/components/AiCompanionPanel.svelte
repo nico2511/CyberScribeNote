@@ -146,6 +146,11 @@
   let activeTab = $state<CompanionTab>("proposals");
   let resizing = $state(false);
 
+  $effect(() => {
+    void aiQueue.companionFocusProposals;
+    if (aiQueue.companionFocusProposals > 0) activeTab = "proposals";
+  });
+
   let contextExpanded = $state(false);
   let skillsOpen = $state(false);
   let voiceSectionOpen = $state(false);

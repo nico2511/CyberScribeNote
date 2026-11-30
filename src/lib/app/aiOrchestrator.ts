@@ -66,6 +66,11 @@ import { runFolderIndexSkill } from "$lib/app/folderIndexSkill";
 import { clearOllamaStream } from "$lib/app/ollamaStream";
 import type { AiCompanionRetryContext } from "$lib/types";
 import type { RagFetchResult } from "$lib/ai/rag";
+import {
+  buildVaultAskPack,
+  VAULT_ASK_INSTRUCTION_LEAD,
+  type VaultAskCandidate,
+} from "$lib/app/vaultAskContext";
 
 function ragExtras(rag: RagFetchResult): Pick<AiSuggestionFields, "sources" | "sourceRefs"> {
   return {
@@ -1021,6 +1026,167 @@ export async function runSuggestionAdjustment(
       return;
     }
     reportCompanionFailure(deps, `Erreur IA : ${e}`, { notePath: pathAtStart, quiet: true });
+  } finally {
+    clearOllamaStream();
+    endAiRequest(requestId);
+  }
+}
+
+function vaultAskStillCurrent(epoch: number): boolean {
+  return epoch === noteSession.aiEpoch;
+}
+
+export async function askScribeOnVault(
+  deps: AiOrchestratorDeps,
+  query: string,
+  candidates: VaultAskCandidate[],
+  readNote: (path: string) => Promise<string>,
+): Promise<void> {
+  const trimmedQuery = query.trim();
+  if (!trimmedQuery) {
+    deps.setStatus("Saisissez une question dans la recherche.");
+    return;
+  }
+  if (!candidates.length) {
+    const msg = "Aucune note à interroger — affinez la recherche.";
+    notify({ kind: "warning", title: "Recherche vault", message: msg, key: "vault-ask-empty" });
+    reportCompanionFailure(deps, msg, { quiet: true });
+    return;
+  }
+
+  if (aiQueue.aiLoading || aiQueue.proactiveLoading) {
+    deps.setStatus("Une requête IA est déjà en cours — attendez la fin.");
+    return;
+  }
+
+  const epoch = noteSession.aiEpoch;
+  const pathAtStart = deps.selectedPath;
+  const vaultRetry: AiCompanionRetryContext = {
+    kind: "vaultAsk",
+    query: trimmedQuery,
+    candidates,
+  };
+
+  const requestId = newAiStreamRequestId();
+  beginAiRequest({ requestId });
+  aiQueue.companionOpen = true;
+
+  const noteCount = candidates.length;
+  const label =
+    trimmedQuery.length > 40
+      ? `Vault : ${trimmedQuery.slice(0, 37)}…`
+      : `Vault : ${trimmedQuery}`;
+
+  try {
+    if (!deps.ollamaAvailable) {
+      const started = await deps.ensureOllamaRunning(true);
+      if (!started) {
+        deps.openSettings();
+        deps.setStatus("Configurez ou démarrez Ollama dans les réglages.");
+        reportCompanionFailure(deps, "Ollama hors ligne — démarrez-le dans Réglages.", {
+          retry: vaultRetry,
+        });
+        return;
+      }
+    }
+
+    deps.setStatus(`Scribe interroge le vault (${noteCount} note${noteCount > 1 ? "s" : ""})…`);
+
+    const contents = new Map<string, string>();
+    for (const hit of candidates) {
+      if (!hit.path) continue;
+      try {
+        const raw = await readNote(hit.path);
+        contents.set(hit.path, raw);
+      } catch {
+        contents.set(hit.path, hit.snippet ?? "");
+      }
+    }
+
+    if (!vaultAskStillCurrent(epoch)) return;
+
+    const pack = buildVaultAskPack(candidates, contents, deps.effectiveNumCtx);
+    if (!pack.contextText.trim()) {
+      reportCompanionFailure(deps, "Contexte vault vide — rien à envoyer à Scribe.", {
+        retry: vaultRetry,
+      });
+      return;
+    }
+    if (pack.truncated) {
+      notify({
+        kind: "warning",
+        title: "Texte tronqué",
+        message:
+          "Les extraits de notes ont été raccourcis pour tenir dans la fenêtre de contexte du modèle.",
+        key: "vault-ask-truncate",
+      });
+    }
+
+    const instruction = `${VAULT_ASK_INSTRUCTION_LEAD}${trimmedQuery}`;
+    const result = await invokeOllamaStreamCommand(
+      "ollama_custom_prompt_stream",
+      {
+        instruction,
+        content: pack.contextText,
+        model: deps.activeModel,
+        noteContext: deps.noteContext.trim() || null,
+        ragContext: null,
+        mode: "derive",
+      },
+      requestId,
+    );
+
+    if (!vaultAskStillCurrent(epoch)) return;
+    if (aiStreamWasCancelled()) {
+      deps.setStatus("Requête IA annulée.");
+      return;
+    }
+
+    let proposal = buildAiProposal("custom", pack.contextText, result, instruction, {
+      backendSanitized: true,
+    });
+    if (!proposal?.trim()) {
+      const cleaned = repairMarkdownProposal(sanitizeAiOutput(result, "custom", { backendSanitized: true }));
+      proposal = cleaned.trim() ? cleaned : null;
+    }
+    if (!proposal?.trim()) {
+      const msg = result.trim()
+        ? "Réponse IA rejetée — reformulez la question ou réessayez."
+        : "Réponse IA vide — modifiez la question ou réessayez.";
+      reportCompanionFailure(deps, msg, {
+        notePath: pathAtStart,
+        promptHint: trimmedQuery,
+        retry: vaultRetry,
+      });
+      return;
+    }
+
+    pushSuggestion({
+      action: "custom",
+      label,
+      scope: `recherche (${noteCount} note${noteCount > 1 ? "s" : ""})`,
+      proposedText: proposal,
+      originalText: "",
+      source: "manual",
+      notePath: pathAtStart ?? undefined,
+      vaultScope: true,
+      applyMode: "append",
+      reason: trimmedQuery,
+      sources: pack.sources,
+      sourceRefs: pack.sourceRefs,
+    });
+    deps.setStatus("Synthèse vault prête — appliquez ou ignorez.");
+  } catch (e) {
+    if (!vaultAskStillCurrent(epoch)) return;
+    if (aiStreamWasCancelled()) {
+      deps.setStatus("Requête IA annulée.");
+      return;
+    }
+    reportCompanionFailure(deps, `Erreur IA : ${e}`, {
+      notePath: pathAtStart,
+      promptHint: trimmedQuery,
+      retry: vaultRetry,
+    });
   } finally {
     clearOllamaStream();
     endAiRequest(requestId);

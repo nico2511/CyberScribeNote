@@ -16,7 +16,7 @@ import { invoke } from "$lib/tauri/api";
 import { notify } from "$lib/stores/notifications";
 import { fetchRagContext } from "$lib/ai/rag";
 import { contentSoftLimitFromNumCtx } from "$lib/ai/aiStatus";
-import { runAiAction, runSkill, type AiOrchestratorDeps } from "./aiOrchestrator";
+import { askScribeOnVault, runAiAction, runSkill, type AiOrchestratorDeps } from "./aiOrchestrator";
 import { aiQueue, resetAiQueue } from "$lib/stores/aiQueue.svelte";
 import { noteSession } from "$lib/stores/noteSession.svelte";
 
@@ -158,5 +158,69 @@ describe("runSkill", () => {
     const payload = call?.[1] as { content: string; mode: string };
     expect(payload.mode).toBe("transform");
     expect(payload.content.length).toBe(softLimit);
+  });
+});
+
+describe("askScribeOnVault", () => {
+  beforeEach(() => {
+    resetAiQueue();
+    noteSession.selectedPath = "notes/test.md";
+    noteSession.aiEpoch = 1;
+    vi.mocked(invoke).mockReset();
+    vi.mocked(notify).mockReset();
+  });
+
+  const candidates = [
+    { path: "notes/a.md", title: "Alpha", snippet: "extrait A" },
+    { path: "notes/b.md", title: "Beta", snippet: "extrait B" },
+  ];
+
+  it("pousse une proposition avec sources et mode derive", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "ollama_custom_prompt_stream") {
+        return "## Synthèse\n\nLes notes Alpha et Beta convergent sur le même sujet.";
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+    const readNote = vi.fn(async (path: string) => `# ${path}\n\nContenu détaillé de ${path}`);
+    await askScribeOnVault(
+      baseDeps(),
+      "Que disent ces notes ?",
+      candidates,
+      readNote,
+    );
+    expect(readNote).toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith(
+      "ollama_custom_prompt_stream",
+      expect.objectContaining({ mode: "derive", requestId: expect.any(String) }),
+    );
+    expect(aiQueue.aiSuggestions).toHaveLength(1);
+    expect(aiQueue.aiSuggestions[0]?.vaultScope).toBe(true);
+    expect(aiQueue.aiSuggestions[0]?.sources).toContain("Alpha");
+    expect(aiQueue.aiLoading).toBe(false);
+  });
+
+  it("signale l'absence de notes sans appeler Ollama", async () => {
+    await askScribeOnVault(baseDeps(), "Question ?", [], vi.fn());
+    expect(invoke).not.toHaveBeenCalled();
+    expect(aiQueue.aiSuggestions).toHaveLength(0);
+  });
+
+  it("propose Réessayer quand Ollama est hors ligne", async () => {
+    const deps = baseDeps({
+      ollamaAvailable: false,
+      ensureOllamaRunning: vi.fn().mockResolvedValue(false),
+    });
+    await askScribeOnVault(deps, "Question ?", candidates, vi.fn(async () => "x"));
+    expect(aiQueue.companionIssues.length).toBeGreaterThan(0);
+    expect(aiQueue.companionIssues[0]?.retry?.kind).toBe("vaultAsk");
+    expect(aiQueue.aiLoading).toBe(false);
+  });
+
+  it("remet aiLoading après erreur Ollama", async () => {
+    vi.mocked(invoke).mockRejectedValue(new Error("Ollama down"));
+    await askScribeOnVault(baseDeps(), "Question ?", candidates, vi.fn(async () => "note"));
+    expect(aiQueue.aiLoading).toBe(false);
+    expect(aiQueue.companionIssues.length).toBeGreaterThan(0);
   });
 });

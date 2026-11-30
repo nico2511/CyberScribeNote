@@ -11,11 +11,18 @@ Basé sur le plan [CyberScribe Notes](Docs/CyberScribe_Notes_Plan.md) et inspir�
 
 ## Fonctionnalités (v0.6.x)
 
+### Vague 3 — affinages Compagnon et recherche
+
+- **Enchaîner** sur un plan multi-skills **séquentiel** + **Tout appliquer** quand plusieurs propositions sont prêtes
+- **Désambiguïsation** des sélections multiples (choix de l’occurrence avec extrait)
+- **Correction orthographique** automatique par **patchs ciblés** (sans réécriture globale de la note)
+- **Demander à Scribe sur le vault** depuis `Ctrl+T` : synthèse ancrée sur les notes trouvées, sources cliquables, menu **Appliquer ▾** inchangé
+
 ### Parcours éditeur (vagues UX 1–2)
 
 - **Palette Scribe** `Ctrl+K` : une seule palette — 19 skills regroupés en 4 intentions + routeur Cerveau + prompt libre
 - **Mode focus** `Ctrl+.` : masque les panneaux latéraux pour écrire sans distraction
-- **Recherche rapide** `Ctrl+T` : navigation clavier `↑` / `↓` / `Entrée`, notes récentes, bascule **Texte** / **Sémantique RAG**
+- **Recherche rapide** `Ctrl+T` : navigation clavier `↑` / `↓` / `Entrée`, notes récentes, bascule **Texte** / **Sémantique RAG**, **Demander à Scribe sur le vault** (`Ctrl+Entrée` sur les résultats)
 - **Wikiliens** : `Ctrl+clic` sur `[[note]]` pour ouvrir ou créer ; autocomplétion `[[` dans l’éditeur
 - **Barre flottante sur sélection** : Reformuler, Corriger, Raccourcir, ✦ Demander…, gras / italique / lien
 - **Panneau Compagnon** latéral ancré : repliable, redimensionnable ; onglets **Propositions** (sources RAG sous chaque suggestion), **Contexte** (notes proches, rétroliens), **Historique IA** ; trois favoris + « Tous les skills » ; réglages compagnon dans `Ctrl+,`

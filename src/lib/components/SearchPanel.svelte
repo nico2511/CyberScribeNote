@@ -19,6 +19,8 @@
     onSelect: (path: string) => void;
     onClose: () => void;
     onToggleMode?: () => void;
+    ollamaAvailable?: boolean;
+    onAskScribe?: () => void;
   }
 
   let {
@@ -33,6 +35,8 @@
     onSelect,
     onClose,
     onToggleMode,
+    ollamaAvailable = true,
+    onAskScribe,
   }: Props = $props();
 
   let inputEl = $state<HTMLInputElement | null>(null);
@@ -41,6 +45,18 @@
 
   const trimmedQuery = $derived(query.trim());
   const showRecents = $derived(!trimmedQuery && results.length > 0);
+  const showVaultAsk = $derived(!!trimmedQuery && results.length > 0 && !showRecents);
+  const vaultAskLabel = $derived(
+    results.length === 1
+      ? "Demander à Scribe sur cette note"
+      : `Demander à Scribe sur ces ${results.length} notes`,
+  );
+  const vaultAskTitle = $derived(
+    ollamaAvailable
+      ? "Synthèse ancrée sur les notes trouvées (Ctrl+Entrée)"
+      : "Ollama hors ligne — démarrez-le dans Réglages (Ctrl+,)",
+  );
+  const vaultAskEnabled = $derived(ollamaAvailable && !!onAskScribe && !loading);
 
   $effect(() => {
     if (open && inputEl) {
@@ -81,6 +97,12 @@
     if (e.key === "ArrowUp") {
       e.preventDefault();
       activeIndex = moveSearchHighlight(activeIndex, -1, results.length);
+      return;
+    }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      if (!vaultAskEnabled || !showVaultAsk) return;
+      e.preventDefault();
+      onAskScribe?.();
       return;
     }
     if (e.key === "Enter") {
@@ -190,6 +212,21 @@
           </p>
         {/if}
       </div>
+      {#if showVaultAsk}
+        <div class="border-t border-border bg-surface-muted/40 px-4 py-3">
+          <button
+            type="button"
+            class="flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold transition hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={!vaultAskEnabled}
+            title={vaultAskTitle}
+            onclick={() => onAskScribe?.()}
+          >
+            <PixelIcon name="ai" size={16} class="text-accent-lavender-text" />
+            {vaultAskLabel}
+            <kbd class="rounded border border-border px-1.5 py-0.5 text-[9px] text-text-muted">Ctrl+Entrée</kbd>
+          </button>
+        </div>
+      {/if}
     </div>
   </div>
 {/if}

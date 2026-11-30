@@ -32,6 +32,8 @@
     onSearchToggleMode?: () => void;
     onSearchSelect: (path: string) => void;
     onSearchClose: () => void;
+    onSearchAskScribe?: () => void;
+    searchOllamaAvailable?: boolean;
     settingsOpen: boolean;
     vaultPath: string;
     onSettingsClose: () => void;
@@ -114,6 +116,8 @@
     onSearchToggleMode,
     onSearchSelect,
     onSearchClose,
+    onSearchAskScribe,
+    searchOllamaAvailable = true,
     settingsOpen,
     vaultPath,
     onSettingsClose,
@@ -197,6 +201,8 @@
   onSelect={onSearchSelect}
   onClose={onSearchClose}
   onToggleMode={onSearchToggleMode}
+  ollamaAvailable={searchOllamaAvailable}
+  onAskScribe={onSearchAskScribe}
 />
 
 <SettingsPanel

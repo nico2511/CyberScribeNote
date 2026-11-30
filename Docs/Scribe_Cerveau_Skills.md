@@ -6,13 +6,22 @@ Le menu IA ▾ reste le geste unitaire (résumer, reformuler, corriger, traduire
 
 Tout reste offline-first. Ollama est local. Aucune API cloud.
 
+## Vague 3 — affinages
+
+| Affinage | Effet |
+| --- | --- |
+| Plan Enchaîner | Exécution **séquentielle** des skills du plan + **Tout appliquer** si plusieurs propositions |
+| Sélection multiple | **Désambiguïsation** : choix de l’occurrence avec extrait avant l’action IA |
+| Typo auto | **Patchs ciblés** dans la note ouverte (pas de réécriture globale) |
+| Recherche `Ctrl+T` | **Demander à Scribe sur le vault** — synthèse sur les notes trouvées, Compagnon onglet Propositions |
+
 ## Parcours interface (vagues UX 1–2)
 
 | Raccourci / geste | Effet |
 | --- | --- |
 | `Ctrl+K` | Palette Scribe unique : 19 skills en 4 intentions, Cerveau, prompt libre |
 | `Ctrl+.` | Mode focus (panneaux latéraux masqués) |
-| `Ctrl+T` | Recherche rapide clavier, notes récentes, bascule Texte / Sémantique RAG |
+| `Ctrl+T` | Recherche rapide clavier, notes récentes, bascule Texte / Sémantique RAG, **Demander à Scribe** sur les résultats (`Ctrl+Entrée`) |
 | `Ctrl+clic` sur `[[wikilien]]` | Ouvre la note ou en crée une |
 | `[[` dans l’éditeur | Autocomplétion des titres du vault |
 | Sélection de texte | Barre flottante : Reformuler, Corriger, Raccourcir, ✦ Demander…, B/I/Lien |
